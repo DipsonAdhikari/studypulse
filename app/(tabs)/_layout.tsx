@@ -1,5 +1,5 @@
 import { Redirect } from 'expo-router';
-import { Tabs } from 'expo-router/js-tabs';
+import { TopTabs as Tabs } from 'expo-router/js-top-tabs';
 import React from 'react';
 
 import { AuthLoadingScreen } from '@/components/auth-loading-screen';
@@ -34,10 +34,11 @@ export default function TabLayout() {
       <Tabs
         backBehavior="history"
         screenOptions={{
-          freezeOnBlur: true,
-          headerShown: false,
+          // Keep every tab mounted next to the current one so a swipe reveals a ready page.
+          lazy: false,
           sceneStyle: { backgroundColor: colors.background },
         }}
+        tabBarPosition="bottom"
         tabBar={(props) => <Dock {...props} items={dockItems} />}>
         <Tabs.Screen name="index" options={{ title: 'Today' }} />
         <Tabs.Screen name="habits" options={{ title: 'Habits' }} />

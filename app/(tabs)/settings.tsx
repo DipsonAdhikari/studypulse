@@ -1,6 +1,7 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { File, Paths } from 'expo-file-system';
 import { Image } from 'expo-image';
+import Animated, { FadeInDown } from 'react-native-reanimated';
 import * as ImagePicker from 'expo-image-picker';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
@@ -37,8 +38,6 @@ export default function SettingsScreen() {
     waterServingMl,
     eveningCheckInTime,
     remindersEnabled,
-    setThemePreference,
-    themePreference,
     timerPreferences,
     updatePreferences,
     updateTimerPreferences,
@@ -256,24 +255,7 @@ export default function SettingsScreen() {
         </View>
       </HeroSurface>
 
-      <SectionHeader title="Appearance" />
-      <SegmentedControl<ThemePreference>
-        onChange={(value) => setThemePreference(value)}
-        options={[
-          { icon: 'brightness-auto', label: 'System', value: 'system' },
-          { icon: 'light-mode', label: 'Light', value: 'light' },
-          { icon: 'dark-mode', label: 'Dark', value: 'dark' },
-        ]}
-        value={themePreference}
-      />
-      <FeatureCard align="stretch" feature="slate" style={styles.appearanceCard}>
-        <CardTitle>COLORS</CardTitle>
-        <SwatchGrid names={solidAccents} />
-        <View style={styles.gradientTitle}>
-          <CardTitle>GRADIENTS</CardTitle>
-        </View>
-        <SwatchGrid names={gradientAccents} />
-      </FeatureCard>
+      <AppearanceCard />
 
       <SectionHeader title="Daily life" />
       <FeatureCard align="stretch" feature="slate" style={styles.group}>
@@ -328,7 +310,7 @@ export default function SettingsScreen() {
 
       <View style={styles.footer}>
         <Text style={[styles.footerText, { color: colors.subtle }]}>
-          Made with <Text style={styles.heart}>♥</Text> by Dipson.
+          Designed and built by Dipson Adhikari
         </Text>
         <Pressable accessibilityRole="link" hitSlop={8} onPress={() => Linking.openURL('https://dipson.com.np').catch(() => undefined)}>
           <Text style={[styles.footerLink, { color: colors.primary }]}>dipson.com.np</Text>
@@ -497,6 +479,60 @@ export default function SettingsScreen() {
         />
       </Sheet>
     </Screen>
+  );
+}
+
+/** A dock-sized pill showing the current look; tap it to open theme mode and colors. */
+function AppearanceCard() {
+  const { accent, colors, resolvedColorScheme, setThemePreference, themePreference } = usePreferences();
+  const [open, setOpen] = useState(false);
+  const mode = themePreference === 'system' ? `System (${resolvedColorScheme})` : themePreference === 'dark' ? 'Dark' : 'Light';
+
+  return (
+    <View style={styles.appearance}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded: open }}
+        onPress={() => {
+          tap();
+          setOpen((value) => !value);
+        }}
+        style={({ pressed }) => [styles.appearancePill, { backgroundColor: colors.card, borderColor: colors.border }, pressed && styles.pressed]}>
+        <View style={styles.appearanceSwatch}>
+          <LinearGradient colors={colors.gradient} end={{ x: 1, y: 1 }} start={{ x: 0, y: 0 }} style={styles.swatchFill} />
+          <MaterialIcons color="#FFFFFF" name="palette" size={24} />
+        </View>
+        <View style={styles.flex}>
+          <Text style={[styles.appearanceTitle, { color: colors.text }]}>Appearance</Text>
+          <Text numberOfLines={1} style={[styles.rowHint, { color: colors.muted }]}>
+            {mode} · {accentPalettes[accent].label}
+          </Text>
+        </View>
+        <MaterialIcons color={colors.subtle} name={open ? 'expand-less' : 'expand-more'} size={26} />
+      </Pressable>
+
+      {open ? (
+        <Animated.View entering={FadeInDown.duration(180)} style={styles.appearanceBody}>
+          <SegmentedControl<ThemePreference>
+            onChange={(value) => setThemePreference(value)}
+            options={[
+              { icon: 'brightness-auto', label: 'System', value: 'system' },
+              { icon: 'light-mode', label: 'Light', value: 'light' },
+              { icon: 'dark-mode', label: 'Dark', value: 'dark' },
+            ]}
+            value={themePreference}
+          />
+          <FeatureCard align="stretch" feature="slate" style={styles.appearanceCard}>
+            <CardTitle>COLORS</CardTitle>
+            <SwatchGrid names={solidAccents} />
+            <View style={styles.gradientTitle}>
+              <CardTitle>GRADIENTS</CardTitle>
+            </View>
+            <SwatchGrid names={gradientAccents} />
+          </FeatureCard>
+        </Animated.View>
+      ) : null}
+    </View>
   );
 }
 
@@ -728,6 +764,34 @@ const styles = StyleSheet.create({
     height: 28,
     width: 1,
   },
+  appearance: {
+    marginTop: spacing.lg,
+  },
+  appearancePill: {
+    alignItems: 'center',
+    borderRadius: 34,
+    borderWidth: StyleSheet.hairlineWidth,
+    flexDirection: 'row',
+    gap: spacing.md,
+    height: 70,
+    paddingHorizontal: 6,
+    paddingRight: spacing.md,
+  },
+  appearanceSwatch: {
+    alignItems: 'center',
+    borderRadius: 29,
+    height: 58,
+    justifyContent: 'center',
+    overflow: 'hidden',
+    width: 58,
+  },
+  appearanceTitle: {
+    fontSize: 16,
+    fontWeight: '800',
+  },
+  appearanceBody: {
+    marginTop: spacing.md,
+  },
   appearanceCard: {
     gap: spacing.md,
     marginTop: spacing.md,
@@ -807,9 +871,6 @@ const styles = StyleSheet.create({
   },
   footerText: {
     fontSize: 13,
-  },
-  heart: {
-    color: '#E5484D',
   },
   footerLink: {
     fontSize: 13,
