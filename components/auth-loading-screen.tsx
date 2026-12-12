@@ -1,4 +1,4 @@
-import MaterialIcons from '@expo/vector-icons/MaterialIcons';
+import { Image } from 'expo-image';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -11,9 +11,7 @@ export function AuthLoadingScreen() {
   return (
     <SafeAreaView style={[styles.safeArea, { backgroundColor: colors.background }]}>
       <View style={styles.content}>
-        <View style={[styles.logo, { backgroundColor: colors.primary }]}>
-          <MaterialIcons color={colors.onPrimary} name="bolt" size={32} />
-        </View>
+        <Image cachePolicy="memory" contentFit="cover" source={require('@/assets/images/icon.png')} style={styles.logo} />
         <ActivityIndicator color={colors.primary} size="large" />
         <Text style={[styles.text, { color: colors.muted }]}>Preparing your day</Text>
       </View>
@@ -32,12 +30,10 @@ const styles = StyleSheet.create({
     padding: 24,
   },
   logo: {
-    alignItems: 'center',
     borderRadius: radius.lg,
-    height: 64,
-    justifyContent: 'center',
+    height: 72,
     marginBottom: 20,
-    width: 64,
+    width: 72,
   },
   text: {
     fontSize: 14,
