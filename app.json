@@ -1,18 +1,18 @@
 {
   "expo": {
     "name": "Routinely",
-    "slug": "studypulse",
+    "slug": "routinely",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
-    "scheme": "studypulse",
+    "scheme": "routinely",
     "userInterfaceStyle": "automatic",
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.dipson.studypulse"
+      "bundleIdentifier": "com.dipson.routinely"
     },
     "android": {
-      "package": "com.dipson.studypulse",
+      "package": "com.dipson.routinely",
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/android-icon-foreground.png",
         "backgroundImage": "./assets/images/android-icon-background.png",

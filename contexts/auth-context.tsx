@@ -1,3 +1,5 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { GoogleSignin, isCancelledResponse, isErrorWithCode, statusCodes } from '@react-native-google-signin/google-signin';
 import { Session } from '@supabase/supabase-js';
 import { createContext, PropsWithChildren, useContext, useEffect, useMemo, useState } from 'react';
 
@@ -9,9 +11,19 @@ type AuthContextValue = {
   isLoading: boolean;
   session: Session | null;
   signIn: (email: string, password: string) => Promise<void>;
+  /** Resolves true when signed in, false when the user closed the Google picker. */
+  signInWithGoogle: () => Promise<boolean>;
   signUp: (email: string, password: string) => Promise<SignUpResult>;
   signOut: () => Promise<void>;
+  /** Permanently deletes the account, all its data, and everything stored on this phone. */
+  deleteAccount: () => Promise<void>;
 };
+
+const googleWebClientId = process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID;
+
+if (googleWebClientId) {
+  GoogleSignin.configure({ webClientId: googleWebClientId });
+}
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
@@ -51,6 +63,49 @@ export function AuthProvider({ children }: PropsWithChildren) {
           throw error;
         }
       },
+      async signInWithGoogle() {
+        if (!googleWebClientId) {
+          throw new Error('Google sign-in is not set up yet.');
+        }
+
+        try {
+          await GoogleSignin.hasPlayServices({ showPlayServicesUpdateDialog: true });
+          const response = await GoogleSignin.signIn();
+
+          if (isCancelledResponse(response)) {
+            return false;
+          }
+
+          const idToken = response.data.idToken;
+
+          if (!idToken) {
+            throw new Error('Google did not return a sign-in token.');
+          }
+
+          const { data, error } = await supabase.auth.signInWithIdToken({ provider: 'google', token: idToken });
+
+          if (error) {
+            throw error;
+          }
+
+          // New Google users get a profile with their Google name.
+          if (data.user) {
+            const name = response.data.user.name ?? '';
+            await supabase.from('profiles').upsert({ id: data.user.id, full_name: name }, { onConflict: 'id', ignoreDuplicates: true });
+          }
+
+          return true;
+        } catch (error) {
+          if (isErrorWithCode(error)) {
+            if (error.code === statusCodes.IN_PROGRESS) return false;
+            if (error.code === statusCodes.PLAY_SERVICES_NOT_AVAILABLE) {
+              throw new Error('Google Play services are needed for Google sign-in.');
+            }
+          }
+
+          throw error;
+        }
+      },
       async signUp(email, password) {
         const { data, error } = await supabase.auth.signUp({ email, password });
 
@@ -66,7 +121,30 @@ export function AuthProvider({ children }: PropsWithChildren) {
 
         return data.session ? 'signedIn' : 'confirmEmail';
       },
+      async deleteAccount() {
+        // Deletes the login; every table removes the user's rows with it (on delete cascade).
+        const { error } = await supabase.rpc('delete_my_account');
+
+        if (error) {
+          throw error;
+        }
+
+        if (googleWebClientId) {
+          // Also remove Routinely's access from the Google account.
+          await GoogleSignin.revokeAccess().catch(() => undefined);
+        }
+
+        // The account is gone on the server, so just forget the session and the phone's settings.
+        await supabase.auth.signOut({ scope: 'local' }).catch(() => undefined);
+        await AsyncStorage.clear().catch(() => undefined);
+        setSession(null);
+      },
       async signOut() {
+        // Also forget the Google account, so the picker shows next time.
+        if (googleWebClientId) {
+          await GoogleSignin.signOut().catch(() => undefined);
+        }
+
         const { error } = await supabase.auth.signOut();
 
         if (error) {

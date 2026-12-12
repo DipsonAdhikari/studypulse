@@ -1,4 +1,4 @@
--- Base tables the app still uses from the original StudyPulse project: to-dos and focus sessions.
+-- Base tables the app uses for to-dos and focus sessions.
 -- Run after profiles.sql and planner.sql, before habits.sql. Safe to run more than once.
 
 create table if not exists public.tasks (
@@ -39,3 +39,25 @@ create policy "Users manage their own tasks" on public.tasks
 drop policy if exists "Users manage their own focus sessions" on public.focus_sessions;
 create policy "Users manage their own focus sessions" on public.focus_sessions
   for all using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id);
+
+-- Lets a signed-in user delete their own account (Me tab → Delete account).
+-- Every user table references auth.users with "on delete cascade", so all their rows go too.
+create or replace function public.delete_my_account()
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  uid uuid := auth.uid();
+begin
+  if uid is null then
+    raise exception 'Not signed in';
+  end if;
+
+  delete from auth.users where id = uid;
+end;
+$$;
+
+revoke all on function public.delete_my_account() from public, anon;
+grant execute on function public.delete_my_account() to authenticated;

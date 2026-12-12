@@ -22,8 +22,8 @@ export default function SignUpScreen() {
         return 'Check your email to confirm your account, then log in.';
       }}
       submitLabel="Sign up"
-      subtitle="Create your student workspace with email and password."
-      title="Create account"
+      subtitle="It only takes a minute."
+      title="Start your routine"
     />
   );
 }

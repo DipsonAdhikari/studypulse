@@ -17,7 +17,7 @@ export default function SignInScreen() {
         router.replace('/');
       }}
       submitLabel="Log in"
-      subtitle="Log in to pick up your routine, check-ins and streaks."
+      subtitle="Good to see you again."
       title="Welcome back"
     />
   );
