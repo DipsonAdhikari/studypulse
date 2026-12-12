@@ -6,7 +6,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { ActivityIndicator, Alert, Linking, Pressable, StyleSheet, Switch, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Linking, Platform, Pressable, StyleSheet, Switch, Text, View } from 'react-native';
 
 import { Badge, CardTitle, FeatureCard, tap } from '@/components/ui/feature';
 import { Banner, Button, HeroSurface, IconName, SectionHeader, SegmentedControl, Stepper, TextField } from '@/components/ui/primitives';
@@ -19,6 +19,7 @@ import { useAuth } from '@/contexts/auth-context';
 import { useHabits } from '@/contexts/habits-context';
 import { ThemePreference, TimerPreferences, usePreferences, WaterContainer } from '@/contexts/preferences-context';
 import { useProfile } from '@/contexts/profile-context';
+import { useWideWeb } from '@/hooks/use-wide-web';
 import { confirmAction } from '@/lib/confirm';
 import { streakInfo } from '@/lib/habits';
 import { ensureNotificationPermission } from '@/lib/reminders';
@@ -282,7 +283,7 @@ export default function SettingsScreen() {
       <AppearanceCard />
 
       <SectionHeader title="Daily life" />
-      <FeatureCard align="stretch" feature="slate" style={styles.group}>
+      <SettingsGroup>
         <SettingRow
           feature="water"
           icon="water-drop"
@@ -308,12 +309,17 @@ export default function SettingsScreen() {
           title="Focus timer"
           value={`${timerPreferences.focusMinutes} min focus · goal ${timerPreferences.dailyGoalMinutes} min`}
         />
-      </FeatureCard>
+      </SettingsGroup>
 
       <SectionHeader title="Tools" />
-      <FeatureCard align="stretch" feature="slate" style={styles.group}>
-        <SettingRow feature="screen" icon="phone-android" onPress={() => router.push('/screen-time')} title="Screen time & app limits" />
-        <Divider />
+      <SettingsGroup>
+        {/* Screen time is phone-only: the website leaves it out. */}
+        {Platform.OS === 'web' ? null : (
+          <>
+            <SettingRow feature="screen" icon="phone-android" onPress={() => router.push('/screen-time')} title="Screen time & app limits" />
+            <Divider />
+          </>
+        )}
         <SettingRow feature="care" icon="spa" onPress={() => router.push('/care')} title="Self-care routines" />
         <Divider />
         <SettingRow feature="todo" icon="checklist" onPress={() => router.push('/todos')} title="To-do list" />
@@ -321,10 +327,10 @@ export default function SettingsScreen() {
         <SettingRow feature="sleep" icon="nights-stay" onPress={() => router.push('/sleep')} title="Sleep log" />
         <Divider />
         <SettingRow feature="jog" icon="directions-run" onPress={() => router.push('/runs')} title="Runs" />
-      </FeatureCard>
+      </SettingsGroup>
 
       <SectionHeader title="Account" />
-      <FeatureCard align="stretch" feature="slate" style={styles.group}>
+      <SettingsGroup>
         <SettingRow feature="slate" icon="badge" onPress={() => openSheet('name')} title="Display name" value={fullName || 'Not set'} />
         <Divider />
         {isGoogleAccount ? null : (
@@ -336,7 +342,7 @@ export default function SettingsScreen() {
         <SettingRow danger feature="jog" icon="logout" loading={isSigningOut} onPress={handleSignOut} title="Log out" />
         <Divider />
         <SettingRow danger feature="jog" icon="delete-forever" loading={isDeleting} onPress={handleDeleteAccount} title="Delete account" />
-      </FeatureCard>
+      </SettingsGroup>
 
       <View style={styles.footer}>
         <Text style={[styles.footerText, { color: colors.subtle }]}>
@@ -581,8 +587,25 @@ function HeroStat({ label, value }: { label: string; value: string }) {
   );
 }
 
+/** A list of rows in one card on the phone; on the wide website, a grid of separate cards. */
+function SettingsGroup({ children }: { children: React.ReactNode }) {
+  const isWideWeb = useWideWeb();
+  if (isWideWeb) {
+    return <View style={styles.wideGrid}>{children}</View>;
+  }
+  return (
+    <FeatureCard align="stretch" feature="slate" style={styles.group}>
+      {children}
+    </FeatureCard>
+  );
+}
+
 function Divider() {
   const { colors } = usePreferences();
+  const isWideWeb = useWideWeb();
+  if (isWideWeb) {
+    return null;
+  }
   return <View style={[styles.divider, { backgroundColor: colors.border }]} />;
 }
 
@@ -604,7 +627,8 @@ function SettingRow({
   value?: string;
 }) {
   const { colors } = usePreferences();
-  return (
+  const isWideWeb = useWideWeb();
+  const row = (
     <Pressable
       accessibilityRole="button"
       disabled={loading}
@@ -624,6 +648,14 @@ function SettingRow({
       </View>
       {loading ? <ActivityIndicator color={colors.muted} /> : danger ? null : <MaterialIcons color={colors.subtle} name="chevron-right" size={22} />}
     </Pressable>
+  );
+  // Wide website: each row is its own card in a grid.
+  return isWideWeb ? (
+    <FeatureCard align="stretch" feature={feature} style={styles.wideTile}>
+      {row}
+    </FeatureCard>
+  ) : (
+    row
   );
 }
 
@@ -828,6 +860,20 @@ const styles = StyleSheet.create({
   },
   gradientTitle: {
     marginTop: spacing.xs,
+  },
+  wideGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.md,
+    marginBottom: spacing.md,
+  },
+  wideTile: {
+    flexBasis: '31%',
+    flexGrow: 1,
+    justifyContent: 'center',
+    marginBottom: 0,
+    minHeight: 96,
+    minWidth: 240,
   },
   group: {
     gap: 0,

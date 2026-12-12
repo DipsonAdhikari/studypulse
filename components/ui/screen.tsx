@@ -5,6 +5,7 @@ import { Edge, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-co
 
 import { DOCK_CLEARANCE, spacing } from '@/constants/app-theme';
 import { usePreferences } from '@/contexts/preferences-context';
+import { useWideWeb } from '@/hooks/use-wide-web';
 
 /** Standard page: safe area, scrolling, theme background and optional pull-to-refresh. */
 export function Screen({
@@ -21,6 +22,8 @@ export function Screen({
   const { colors } = usePreferences();
   const insets = useSafeAreaInsets();
   const [refreshing, setRefreshing] = useState(false);
+  // Website on a wide screen: wider page and no room needed for the dock.
+  const isWideWeb = useWideWeb();
 
   async function handleRefresh() {
     if (!onRefresh) {
@@ -39,7 +42,12 @@ export function Screen({
   return (
     <SafeAreaView edges={edges} style={[styles.safeArea, { backgroundColor: colors.background }]}>
       <ScrollView
-        contentContainerStyle={[styles.content, { paddingBottom: DOCK_CLEARANCE + insets.bottom }, contentStyle]}
+        contentContainerStyle={[
+          styles.content,
+          { paddingBottom: isWideWeb ? spacing.xxl : DOCK_CLEARANCE + insets.bottom },
+          isWideWeb && styles.contentWide,
+          contentStyle,
+        ]}
         keyboardShouldPersistTaps="handled"
         refreshControl={
           onRefresh ? (
@@ -99,6 +107,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.xl,
     paddingTop: spacing.md,
     width: '100%',
+  },
+  contentWide: {
+    maxWidth: 1160,
+    paddingHorizontal: 36,
+    paddingTop: 28,
   },
   header: {
     alignItems: 'center',

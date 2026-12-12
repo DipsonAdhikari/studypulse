@@ -5,9 +5,11 @@ import React from 'react';
 import { AuthLoadingScreen } from '@/components/auth-loading-screen';
 import { CelebrationModal } from '@/components/celebration';
 import { Dock, DockItem } from '@/components/dock';
+import { WebSidebarTabs } from '@/components/web-sidebar';
 import { WidgetSync } from '@/components/widget-sync';
 import { useAuth } from '@/contexts/auth-context';
 import { usePreferences } from '@/contexts/preferences-context';
+import { useWideWeb } from '@/hooks/use-wide-web';
 
 const dockItems: DockItem[] = [
   { icon: 'wb-sunny', iconActive: 'wb-sunny', label: 'Today', name: 'index' },
@@ -20,6 +22,7 @@ const dockItems: DockItem[] = [
 export default function TabLayout() {
   const { isLoading, session } = useAuth();
   const { colors } = usePreferences();
+  const isWideWeb = useWideWeb();
 
   if (isLoading) {
     return <AuthLoadingScreen />;
@@ -27,6 +30,16 @@ export default function TabLayout() {
 
   if (!session) {
     return <Redirect href="/sign-in" />;
+  }
+
+  // Website on a laptop or desktop: sidebar navigation. The phone keeps the dock and pager.
+  if (isWideWeb) {
+    return (
+      <>
+        <WebSidebarTabs items={dockItems} />
+        <CelebrationModal />
+      </>
+    );
   }
 
   return (

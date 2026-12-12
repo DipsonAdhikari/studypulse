@@ -32,6 +32,16 @@ export function FeatureCard({
   const { resolvedColorScheme } = usePreferences();
   const tint = featureColors[feature].tint[resolvedColorScheme];
 
+  // Website: a card with nothing to press is a plain box, so text boxes inside it take clicks.
+  if (Platform.OS === 'web' && !onPress && !onLongPress) {
+    return (
+      <View style={[styles.card, { alignItems: align }, style]}>
+        <LinearGradient colors={tint} end={{ x: 1, y: 1 }} start={{ x: 0, y: 0 }} style={styles.fill} />
+        {children}
+      </View>
+    );
+  }
+
   return (
     <Pressable
       disabled={!onPress && !onLongPress}
@@ -133,20 +143,37 @@ export function StatRow({ children }: { children: ReactNode }) {
 /** Compact horizontal empty state: badge, text and a small gradient button. */
 export function EmptyCard({
   actionLabel,
+  centered,
   feature,
   icon,
   onAction,
+  style,
   text,
   title,
 }: {
   actionLabel?: string;
+  /** Big, centred layout (used by the wide website). */
+  centered?: boolean;
   feature: FeatureName;
   icon: IconName;
   onAction?: () => void;
+  style?: StyleProp<ViewStyle>;
   text: string;
   title: string;
 }) {
   const { colors } = usePreferences();
+  if (centered) {
+    return (
+      <FeatureCard feature={feature} style={[styles.emptyCentered, style]}>
+        <Badge feature={feature} icon={icon} size={64} />
+        <Text style={[styles.emptyTitleBig, { color: colors.text }]}>{title}</Text>
+        <Text style={[styles.emptyText, styles.emptyTextCentered, { color: colors.muted }]}>{text}</Text>
+        {actionLabel && onAction ? (
+          <GradientButton feature={feature} icon="add" label={actionLabel} onPress={onAction} style={styles.emptyButton} />
+        ) : null}
+      </FeatureCard>
+    );
+  }
   return (
     <FeatureCard align="stretch" feature={feature} style={styles.empty}>
       <View style={styles.emptyRow}>
@@ -244,6 +271,26 @@ const styles = StyleSheet.create({
   },
   empty: {
     gap: spacing.md,
+  },
+  emptyCentered: {
+    gap: spacing.md,
+    justifyContent: 'center',
+    minHeight: 380,
+    padding: spacing.xl,
+  },
+  emptyTitleBig: {
+    fontSize: 22,
+    fontWeight: '800',
+    marginTop: spacing.sm,
+    textAlign: 'center',
+  },
+  emptyTextCentered: {
+    maxWidth: 420,
+    textAlign: 'center',
+  },
+  emptyButton: {
+    marginTop: spacing.sm,
+    minWidth: 260,
   },
   emptyRow: {
     alignItems: 'center',

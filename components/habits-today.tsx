@@ -1,6 +1,6 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { router } from 'expo-router';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { HabitFormSheet } from '@/components/habit-form';
@@ -14,6 +14,7 @@ import { useAuth } from '@/contexts/auth-context';
 import { useHabits } from '@/contexts/habits-context';
 import { usePreferences } from '@/contexts/preferences-context';
 import { useFocusRefresh } from '@/hooks/use-focus-refresh';
+import { useWideWeb } from '@/hooks/use-wide-web';
 import { formatRelativeDate, toDateKey } from '@/lib/date';
 import {
   autoStatus,
@@ -42,6 +43,9 @@ export function HabitsToday() {
   const [now, setNow] = useState(() => new Date());
   const [todos, setTodos] = useState<Todo[]>([]);
   const [newTodo, setNewTodo] = useState('');
+  const todoInput = useRef<React.ComponentRef<typeof TextInput>>(null);
+  // Website on a wide screen: with no habits yet, the start card and to-dos sit side by side.
+  const isWideWeb = useWideWeb();
   const [error, setError] = useState('');
   const [sheetItem, setSheetItem] = useState<DayItem | null>(null);
   const [formOpen, setFormOpen] = useState(false);
@@ -119,12 +123,78 @@ export function HabitsToday() {
     }
   }
 
+  const splitEmpty = isWideWeb && !isLoading && habits.length === 0;
+  const todoSection = (
+    <>
+      <SectionHeader actionLabel="See all" onAction={() => router.push('/todos')} title="To-do" />
+      <FeatureCard align="stretch" feature="todo" style={[styles.todos, splitEmpty && styles.splitTodos]}>
+        {openTodos.map((todo) => (
+          <Pressable
+            key={todo.id}
+            accessibilityRole="checkbox"
+            accessibilityState={{ checked: todo.status === 'complete' }}
+            onPress={() => toggleTodo(todo)}
+            style={styles.todo}>
+            <MaterialIcons
+              color={todo.status === 'complete' ? colors.success : colors.subtle}
+              name={todo.status === 'complete' ? 'check-circle' : 'radio-button-unchecked'}
+              size={22}
+            />
+            <Text
+              numberOfLines={2}
+              style={[
+                styles.todoText,
+                { color: todo.status === 'complete' ? colors.muted : colors.text },
+                todo.status === 'complete' && styles.strike,
+              ]}>
+              {todo.title}
+            </Text>
+            {todo.due_date && todo.due_date < today ? (
+              <Text style={[styles.todoDue, { color: colors.danger }]}>{formatRelativeDate(todo.due_date)}</Text>
+            ) : null}
+          </Pressable>
+        ))}
+        <Pressable onPress={() => todoInput.current?.focus()} style={styles.todoAdd}>
+          <MaterialIcons color={colors.primary} name="add" size={22} />
+          <TextInput
+            ref={todoInput}
+            onChangeText={setNewTodo}
+            onSubmitEditing={submitTodo}
+            placeholder="Add a to-do"
+            placeholderTextColor={colors.subtle}
+            returnKeyType="done"
+            style={[styles.todoInput, { color: colors.text }]}
+            value={newTodo}
+          />
+          {newTodo.trim() ? <IconButton accessibilityLabel="Add to-do" icon="arrow-upward" onPress={submitTodo} size={32} tone="primary" /> : null}
+        </Pressable>
+      </FeatureCard>
+    </>
+  );
+
   return (
     <>
       {error || habitsError ? <Banner actionLabel="Retry" message={error || habitsError} onAction={() => refresh()} /> : null}
 
       {isLoading ? (
         <LoadingState text="Loading your habits…" />
+      ) : splitEmpty ? (
+        <View style={styles.split}>
+          <View style={styles.splitHalf}>
+            <SectionHeader title="Habits" />
+            <EmptyCard
+              actionLabel="Add your first habit"
+              centered
+              feature="habits"
+              icon="add-task"
+              onAction={() => setFormOpen(true)}
+              style={styles.splitCard}
+              text="Drink water, a short walk, reading… or a bad habit to quit."
+              title="Start with one small habit"
+            />
+          </View>
+          <View style={styles.splitHalf}>{todoSection}</View>
+        </View>
       ) : habits.length === 0 ? (
         <EmptyCard
           actionLabel="Add your first habit"
@@ -202,49 +272,7 @@ export function HabitsToday() {
         </>
       )}
 
-      {/* To-dos */}
-      <SectionHeader actionLabel="See all" onAction={() => router.push('/todos')} title="To-do" />
-      <FeatureCard align="stretch" feature="todo" style={styles.todos}>
-        {openTodos.map((todo) => (
-          <Pressable
-            key={todo.id}
-            accessibilityRole="checkbox"
-            accessibilityState={{ checked: todo.status === 'complete' }}
-            onPress={() => toggleTodo(todo)}
-            style={styles.todo}>
-            <MaterialIcons
-              color={todo.status === 'complete' ? colors.success : colors.subtle}
-              name={todo.status === 'complete' ? 'check-circle' : 'radio-button-unchecked'}
-              size={22}
-            />
-            <Text
-              numberOfLines={2}
-              style={[
-                styles.todoText,
-                { color: todo.status === 'complete' ? colors.muted : colors.text },
-                todo.status === 'complete' && styles.strike,
-              ]}>
-              {todo.title}
-            </Text>
-            {todo.due_date && todo.due_date < today ? (
-              <Text style={[styles.todoDue, { color: colors.danger }]}>{formatRelativeDate(todo.due_date)}</Text>
-            ) : null}
-          </Pressable>
-        ))}
-        <View style={styles.todoAdd}>
-          <MaterialIcons color={colors.primary} name="add" size={22} />
-          <TextInput
-            onChangeText={setNewTodo}
-            onSubmitEditing={submitTodo}
-            placeholder="Add a to-do"
-            placeholderTextColor={colors.subtle}
-            returnKeyType="done"
-            style={[styles.todoInput, { color: colors.text }]}
-            value={newTodo}
-          />
-          {newTodo.trim() ? <IconButton accessibilityLabel="Add to-do" icon="arrow-upward" onPress={submitTodo} size={32} tone="primary" /> : null}
-        </View>
-      </FeatureCard>
+      {splitEmpty ? null : todoSection}
 
       <CheckInSheet
         item={sheetItem}
@@ -357,6 +385,23 @@ const styles = StyleSheet.create({
   todoDue: {
     fontSize: 12,
     fontWeight: '700',
+  },
+  split: {
+    alignItems: 'stretch',
+    flexDirection: 'row',
+    gap: spacing.lg,
+  },
+  splitHalf: {
+    flex: 1,
+  },
+  splitCard: {
+    flex: 1,
+    marginBottom: 0,
+  },
+  splitTodos: {
+    flex: 1,
+    marginBottom: 0,
+    minHeight: 380,
   },
   todoAdd: {
     alignItems: 'center',

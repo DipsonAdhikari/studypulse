@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { Platform, StyleSheet, View } from 'react-native';
 
 import { CareCard } from '@/components/care-card';
 import { HydrationCard, JogCard, QuoteCard, ScreenTimeCard, SleepCard } from '@/components/today-cards';
@@ -9,6 +9,7 @@ import { spacing } from '@/constants/app-theme';
 import { usePreferences } from '@/contexts/preferences-context';
 import { useProfile } from '@/contexts/profile-context';
 import { useWater } from '@/contexts/water-context';
+import { useWideWeb } from '@/hooks/use-wide-web';
 import { formatLongDate, getGreeting } from '@/lib/date';
 import { quoteOfTheDay } from '@/lib/quotes';
 
@@ -17,6 +18,7 @@ export default function TodayScreen() {
   const { fullName } = useProfile();
   const { refresh: refreshWater } = useWater();
   const [now, setNow] = useState(() => new Date());
+  const isWideWeb = useWideWeb();
 
   // Keep the greeting and date fresh if the app stays open.
   useEffect(() => {
@@ -43,18 +45,56 @@ export default function TodayScreen() {
       />
 
       <QuoteCard quote={quoteOfTheDay(now)} />
-      <HydrationCard />
-      <ScreenTimeCard />
-      <View style={styles.pair}>
-        <JogCard />
-        <SleepCard />
-      </View>
-      <CareCard />
+      {isWideWeb ? (
+        // Website on a wide screen: the cards in a two-by-two grid (screen time is phone-only).
+        <View style={styles.grid}>
+          <View style={styles.cell}>
+            <HydrationCard centered style={styles.cellCard} />
+          </View>
+          <View style={styles.cell}>
+            <CareCard style={styles.cellCard} />
+          </View>
+          <View style={styles.cell}>
+            <JogCard style={styles.cellCard} />
+          </View>
+          <View style={styles.cell}>
+            <SleepCard style={styles.cellCard} />
+          </View>
+        </View>
+      ) : (
+        <>
+          <HydrationCard />
+          {/* Screen time reads Android usage data, so the website leaves it out. */}
+          {Platform.OS === 'web' ? null : <ScreenTimeCard />}
+          <View style={styles.pair}>
+            <JogCard />
+            <SleepCard />
+          </View>
+          <CareCard />
+        </>
+      )}
     </Screen>
   );
 }
 
 const styles = StyleSheet.create({
+  grid: {
+    alignItems: 'stretch',
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.lg,
+  },
+  cell: {
+    flexBasis: '47%',
+    flexGrow: 1,
+    minWidth: 300,
+  },
+  cellCard: {
+    flex: 1,
+    justifyContent: 'center',
+    marginBottom: 0,
+    minHeight: 250,
+  },
   pair: {
     flexDirection: 'row',
     gap: spacing.md,

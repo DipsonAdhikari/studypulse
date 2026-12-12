@@ -1,7 +1,7 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { Href, router } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { ScreenTimeInsight } from '@/components/screen-time-insight';
 import { Badge, EmptyCard, FeatureCard, StatRow, TintStat } from '@/components/ui/feature';
@@ -14,6 +14,7 @@ import { usePreferences } from '@/contexts/preferences-context';
 import { useFocusRefresh } from '@/hooks/use-focus-refresh';
 import { formatMinutes, parseDateKey } from '@/lib/date';
 import { fetchFocusMinutes } from '@/lib/habits-api';
+import { useWideWeb } from '@/hooks/use-wide-web';
 import { dailyRates, daysClean, earnedBadges, habitColor, habitIcon, streakInfo } from '@/lib/habits';
 
 type Range = '7' | '30';
@@ -23,6 +24,7 @@ export default function InsightsScreen() {
   const { colors } = usePreferences();
   const { habits, index, isLoading, refresh } = useHabits();
   const [range, setRange] = useState<Range>('7');
+  const isWideWeb = useWideWeb();
   const [focus, setFocus] = useState<Map<string, number>>(new Map());
   const days = Number(range);
   const userId = session?.user.id;
@@ -59,13 +61,15 @@ export default function InsightsScreen() {
   return (
     <Screen onRefresh={() => Promise.all([refresh({ silent: true }), loadFocus()])}>
       <ScreenHeader subtitle="Your phone, your habits, your trends." title="Insights" />
-      <ScreenTimeInsight />
+      {/* Screen time is phone-only: the website leaves it out. */}
+      {Platform.OS === 'web' ? null : <ScreenTimeInsight />}
 
       {isLoading ? (
         <LoadingState text="Crunching numbers…" />
       ) : habits.length === 0 ? (
         <EmptyCard
           actionLabel="Add a habit"
+          centered={isWideWeb}
           feature="habits"
           icon="insights"
           onAction={() => router.navigate('/habits')}
@@ -125,45 +129,51 @@ export default function InsightsScreen() {
             <Text style={[styles.chartHint, { color: colors.muted }]}>Share of scheduled habits done · gold is a perfect day</Text>
           </FeatureCard>
 
-          {streaks.length > 0 ? (
-            <>
-              <SectionHeader title="Streaks" />
-              <FeatureCard align="stretch" feature="gold" style={styles.list}>
-                {streaks.map(({ habit, info }) => (
-                  <HabitLine
-                    key={habit.id}
-                    color={habitColor(habit)}
-                    icon={habitIcon(habit)}
-                    meta={`Best ${info.best} · ${info.totalDue ? Math.round((info.totalDone / info.totalDue) * 100) : 0}% overall`}
-                    onPress={() => router.push({ params: { id: habit.id }, pathname: '/habit/[id]' })}
-                    title={habit.title}
-                    value={info.current}
-                    valueLabel="🔥"
-                  />
-                ))}
-              </FeatureCard>
-            </>
-          ) : null}
-
-          {quits.length > 0 ? (
-            <>
-              <SectionHeader title="Breaking free" />
-              <FeatureCard align="stretch" feature="focus" style={styles.list}>
-                {quits.map(({ clean, habit, info }) => (
-                  <HabitLine
-                    key={habit.id}
-                    color={habitColor(habit)}
-                    icon={habitIcon(habit)}
-                    meta={`Best ${info.best} days · ${info.runs.filter((run) => run.endedBy === 'slipped').length} slips`}
-                    onPress={() => router.push({ params: { id: habit.id }, pathname: '/habit/[id]' })}
-                    title={habit.title}
-                    value={clean}
-                    valueLabel="days"
-                  />
-                ))}
-              </FeatureCard>
-            </>
-          ) : null}
+          {/* Website on a wide screen: streaks and quit habits side by side. */}
+          <View style={isWideWeb && styles.wideRow}>
+            <View style={isWideWeb && styles.wideCol}>
+              {streaks.length > 0 ? (
+                <>
+                  <SectionHeader title="Streaks" />
+                  <FeatureCard align="stretch" feature="gold" style={styles.list}>
+                    {streaks.map(({ habit, info }) => (
+                      <HabitLine
+                        key={habit.id}
+                        color={habitColor(habit)}
+                        icon={habitIcon(habit)}
+                        meta={`Best ${info.best} · ${info.totalDue ? Math.round((info.totalDone / info.totalDue) * 100) : 0}% overall`}
+                        onPress={() => router.push({ params: { id: habit.id }, pathname: '/habit/[id]' })}
+                        title={habit.title}
+                        value={info.current}
+                        valueLabel="🔥"
+                      />
+                    ))}
+                  </FeatureCard>
+                </>
+              ) : null}
+            </View>
+            <View style={isWideWeb && styles.wideCol}>
+              {quits.length > 0 ? (
+                <>
+                  <SectionHeader title="Breaking free" />
+                  <FeatureCard align="stretch" feature="focus" style={styles.list}>
+                    {quits.map(({ clean, habit, info }) => (
+                      <HabitLine
+                        key={habit.id}
+                        color={habitColor(habit)}
+                        icon={habitIcon(habit)}
+                        meta={`Best ${info.best} days · ${info.runs.filter((run) => run.endedBy === 'slipped').length} slips`}
+                        onPress={() => router.push({ params: { id: habit.id }, pathname: '/habit/[id]' })}
+                        title={habit.title}
+                        value={clean}
+                        valueLabel="days"
+                      />
+                    ))}
+                  </FeatureCard>
+                </>
+              ) : null}
+            </View>
+          </View>
 
           <FeatureCard align="stretch" feature="gold" style={styles.badgeCard}>
             <Badge feature="gold" icon="emoji-events" size={44} />
@@ -178,8 +188,8 @@ export default function InsightsScreen() {
       )}
 
       <SectionHeader title="Logs & tools" />
-      <View style={styles.links}>
-        <LinkTile feature="screen" href="/screen-time" icon="phone-android" label="Screen time" />
+      <View style={[styles.links, isWideWeb && styles.linksWide]}>
+        {Platform.OS === 'web' ? null : <LinkTile feature="screen" href="/screen-time" icon="phone-android" label="Screen time" />}
         <LinkTile feature="sleep" href="/sleep" icon="bedtime" label="Sleep" />
         <LinkTile feature="jog" href="/runs" icon="directions-run" label="Runs" />
         <LinkTile feature="todo" href="/todos" icon="checklist" label="To-do" />
@@ -226,8 +236,10 @@ function HabitLine({
 
 function LinkTile({ feature, href, icon, label }: { feature: FeatureName; href: Href; icon: IconName; label: string }) {
   const { colors } = usePreferences();
+  // Wide website: the tiles share one row, evenly.
+  const isWideWeb = useWideWeb();
   return (
-    <FeatureCard feature={feature} onPress={() => router.push(href)} style={styles.tile}>
+    <FeatureCard feature={feature} onPress={() => router.push(href)} style={[styles.tile, isWideWeb && styles.tileWide]}>
       <Badge feature={feature} icon={icon} size={40} />
       <Text style={[styles.tileLabel, { color: colors.text }]}>{label}</Text>
     </FeatureCard>
@@ -235,6 +247,14 @@ function LinkTile({ feature, href, icon, label }: { feature: FeatureName; href: 
 }
 
 const styles = StyleSheet.create({
+  wideRow: {
+    alignItems: 'flex-start',
+    flexDirection: 'row',
+    gap: spacing.lg,
+  },
+  wideCol: {
+    flex: 1,
+  },
   flex: {
     flex: 1,
   },
@@ -323,6 +343,10 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '800',
   },
+  linksWide: {
+    columnGap: spacing.lg,
+    flexWrap: 'nowrap',
+  },
   links: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -333,6 +357,12 @@ const styles = StyleSheet.create({
     marginBottom: 0,
     paddingVertical: spacing.lg,
     width: '48.5%',
+  },
+  tileWide: {
+    flex: 1,
+    minHeight: 150,
+    justifyContent: 'center',
+    width: 'auto',
   },
   tileLabel: {
     fontSize: 14,

@@ -1,6 +1,6 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { router } from 'expo-router';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleProp, StyleSheet, Text, View, ViewStyle } from 'react-native';
 
 import { Badge, CardTitle, FeatureCard, tap } from '@/components/ui/feature';
 import type { IconName } from '@/components/ui/primitives';
@@ -54,7 +54,7 @@ export function CareRow({ onPress, routine }: { onPress?: () => void; routine: C
 }
 
 /** Today: the routines that need attention soonest. */
-export function CareCard() {
+export function CareCard({ style }: { style?: StyleProp<ViewStyle> } = {}) {
   const { colors } = usePreferences();
   const { isLoading, routines } = useCare();
   const sorted = sortByDue(routines);
@@ -65,7 +65,7 @@ export function CareCard() {
   const shown = sorted.slice(0, 4);
 
   return (
-    <FeatureCard align="stretch" feature="care">
+    <FeatureCard align="stretch" feature="care" style={style}>
       <Pressable accessibilityRole="button" onPress={() => router.push('/care')} style={styles.head}>
         <Badge feature="care" icon="spa" size={30} />
         <View style={styles.flex}>
