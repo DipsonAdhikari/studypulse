@@ -1,15 +1,21 @@
+import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { radius } from '@/constants/app-theme';
+import { usePreferences } from '@/contexts/preferences-context';
+
 export function AuthLoadingScreen() {
+  const { colors } = usePreferences();
+
   return (
-    <SafeAreaView style={styles.safeArea}>
+    <SafeAreaView style={[styles.safeArea, { backgroundColor: colors.background }]}>
       <View style={styles.content}>
-        <View style={styles.logo}>
-          <Text style={styles.logoText}>S</Text>
+        <View style={[styles.logo, { backgroundColor: colors.primary }]}>
+          <MaterialIcons color={colors.onPrimary} name="bolt" size={32} />
         </View>
-        <ActivityIndicator color="#2563EB" size="large" />
-        <Text style={styles.text}>Preparing StudyPulse</Text>
+        <ActivityIndicator color={colors.primary} size="large" />
+        <Text style={[styles.text, { color: colors.muted }]}>Preparing StudyPulse</Text>
       </View>
     </SafeAreaView>
   );
@@ -18,7 +24,6 @@ export function AuthLoadingScreen() {
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: '#F8FAFC',
   },
   content: {
     alignItems: 'center',
@@ -28,22 +33,15 @@ const styles = StyleSheet.create({
   },
   logo: {
     alignItems: 'center',
-    backgroundColor: '#DBEAFE',
-    borderRadius: 8,
-    height: 60,
+    borderRadius: radius.lg,
+    height: 64,
     justifyContent: 'center',
-    marginBottom: 18,
-    width: 60,
-  },
-  logoText: {
-    color: '#1D4ED8',
-    fontSize: 28,
-    fontWeight: '900',
+    marginBottom: 20,
+    width: 64,
   },
   text: {
-    color: '#64748B',
     fontSize: 14,
-    fontWeight: '700',
+    fontWeight: '600',
     marginTop: 14,
   },
 });

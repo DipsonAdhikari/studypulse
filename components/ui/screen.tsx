@@ -1,0 +1,129 @@
+import { ReactNode, useState } from 'react';
+import { RefreshControl, ScrollView, StyleProp, StyleSheet, Text, View, ViewStyle } from 'react-native';
+import { Edge, SafeAreaView } from 'react-native-safe-area-context';
+
+import { spacing } from '@/constants/app-theme';
+import { usePreferences } from '@/contexts/preferences-context';
+
+/** Standard page: safe area, scrolling, theme background and optional pull-to-refresh. */
+export function Screen({
+  children,
+  contentStyle,
+  edges = ['top', 'left', 'right'],
+  onRefresh,
+}: {
+  children: ReactNode;
+  contentStyle?: StyleProp<ViewStyle>;
+  edges?: Edge[];
+  onRefresh?: () => Promise<unknown> | unknown;
+}) {
+  const { colors } = usePreferences();
+  const [refreshing, setRefreshing] = useState(false);
+
+  async function handleRefresh() {
+    if (!onRefresh) {
+      return;
+    }
+
+    setRefreshing(true);
+
+    try {
+      await onRefresh();
+    } finally {
+      setRefreshing(false);
+    }
+  }
+
+  return (
+    <SafeAreaView edges={edges} style={[styles.safeArea, { backgroundColor: colors.background }]}>
+      <ScrollView
+        contentContainerStyle={[styles.content, contentStyle]}
+        keyboardShouldPersistTaps="handled"
+        refreshControl={
+          onRefresh ? (
+            <RefreshControl
+              colors={[colors.primary]}
+              onRefresh={handleRefresh}
+              refreshing={refreshing}
+              tintColor={colors.primary}
+            />
+          ) : undefined
+        }
+        showsVerticalScrollIndicator={false}>
+        {children}
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+
+export function ScreenHeader({
+  eyebrow,
+  left,
+  right,
+  subtitle,
+  title,
+}: {
+  eyebrow?: string;
+  left?: ReactNode;
+  right?: ReactNode;
+  subtitle?: string;
+  title: string;
+}) {
+  const { colors } = usePreferences();
+
+  return (
+    <View style={styles.header}>
+      {left}
+      <View style={styles.headerCopy}>
+        {eyebrow ? <Text style={[styles.eyebrow, { color: colors.primary }]}>{eyebrow}</Text> : null}
+        <Text style={[styles.title, { color: colors.text }]}>{title}</Text>
+        {subtitle ? <Text style={[styles.subtitle, { color: colors.muted }]}>{subtitle}</Text> : null}
+      </View>
+      {right ? <View style={styles.headerRight}>{right}</View> : null}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  safeArea: {
+    flex: 1,
+  },
+  content: {
+    alignSelf: 'center',
+    maxWidth: 720,
+    paddingBottom: 48,
+    paddingHorizontal: spacing.xl,
+    paddingTop: spacing.md,
+    width: '100%',
+  },
+  header: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: spacing.md,
+    marginBottom: spacing.xl,
+  },
+  headerCopy: {
+    flex: 1,
+  },
+  headerRight: {
+    flexDirection: 'row',
+    gap: spacing.sm,
+  },
+  eyebrow: {
+    fontSize: 12,
+    fontWeight: '700',
+    letterSpacing: 0.8,
+    marginBottom: 4,
+    textTransform: 'uppercase',
+  },
+  title: {
+    fontSize: 28,
+    fontWeight: '800',
+    letterSpacing: -0.4,
+  },
+  subtitle: {
+    fontSize: 14,
+    lineHeight: 20,
+    marginTop: 4,
+  },
+});

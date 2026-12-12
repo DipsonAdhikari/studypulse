@@ -1,129 +1,144 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { router } from 'expo-router';
-import { useCallback, useEffect, useState } from 'react';
-import {
-  ActivityIndicator,
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useCallback, useMemo, useState } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 
+import {
+  Badge,
+  Banner,
+  Button,
+  Card,
+  EmptyState,
+  FieldLabel,
+  IconButton,
+  LoadingState,
+  TextField,
+} from '@/components/ui/primitives';
+import { Screen, ScreenHeader } from '@/components/ui/screen';
+import { Sheet } from '@/components/ui/sheet';
+import { radius, spacing, subjectColorOptions } from '@/constants/app-theme';
 import { useAuth } from '@/contexts/auth-context';
 import { usePreferences } from '@/contexts/preferences-context';
+import { LoadOptions, useFocusRefresh } from '@/hooks/use-focus-refresh';
+import { confirmAction } from '@/lib/confirm';
+import { addDays, daysUntil, formatCountdown, formatMinutes } from '@/lib/date';
 import { supabase } from '@/lib/supabase';
 
 type SubjectRow = {
-  id: string;
-  user_id: string;
-  name: string;
   color: string;
-  created_at?: string;
-};
-
-type StudySubject = {
+  difficulty?: string | null;
+  exam_date?: string | null;
   id: string;
   name: string;
-  color: string;
 };
 
-type SubjectFormState = {
-  name: string;
-  color: string;
-};
-
-type SubjectMutationPayload = {
-  user_id?: string;
-  name: string;
-  color: string;
-};
-
-const subjectColumns = 'id,user_id,name,color,created_at';
-const colorOptions = ['#2563EB', '#16A34A', '#DB2777', '#F59E0B', '#7C3AED', '#0891B2'];
-
-const emptyForm: SubjectFormState = {
-  name: '',
-  color: colorOptions[0],
-};
+type SubjectFormState = { color: string; name: string };
 
 export default function SubjectsScreen() {
   const { session } = useAuth();
   const { colors } = usePreferences();
   const userId = session?.user.id;
-  const [subjects, setSubjects] = useState<StudySubject[]>([]);
+  const [subjects, setSubjects] = useState<SubjectRow[]>([]);
+  const [weeklyMinutes, setWeeklyMinutes] = useState<Map<string, number>>(new Map());
+  const [openTasks, setOpenTasks] = useState<Map<string, number>>(new Map());
   const [isLoading, setIsLoading] = useState(true);
   const [screenError, setScreenError] = useState('');
   const [formError, setFormError] = useState('');
   const [isSaving, setIsSaving] = useState(false);
-  const [activeSubjectId, setActiveSubjectId] = useState<string | null>(null);
-  const [isModalVisible, setIsModalVisible] = useState(false);
-  const [editingSubjectId, setEditingSubjectId] = useState<string | null>(null);
-  const [form, setForm] = useState<SubjectFormState>(emptyForm);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [isSheetVisible, setIsSheetVisible] = useState(false);
+  const [editingSubject, setEditingSubject] = useState<SubjectRow | null>(null);
+  const [form, setForm] = useState<SubjectFormState>({ color: subjectColorOptions[0], name: '' });
 
-  const canSave = form.name.trim().length > 0 && !isSaving;
+  const duplicateName = useMemo(
+    () =>
+      subjects.some(
+        (subject) =>
+          subject.id !== editingSubject?.id && subject.name.trim().toLowerCase() === form.name.trim().toLowerCase(),
+      ),
+    [editingSubject?.id, form.name, subjects],
+  );
+  const canSave = form.name.trim().length > 0 && !duplicateName && !isSaving;
 
-  const fetchSubjects = useCallback(async () => {
-    if (!userId) {
+  const fetchSubjects = useCallback(
+    async (options?: LoadOptions) => {
+      if (!userId) {
+        setIsLoading(false);
+        setScreenError('Log in to load your subjects.');
+        return;
+      }
+
+      if (!options?.silent) {
+        setIsLoading(true);
+      }
+
+      setScreenError('');
+
+      const [subjectsResult, sessionsResult, tasksResult] = await Promise.all([
+        supabase.from('subjects').select('*').eq('user_id', userId).order('name', { ascending: true }),
+        supabase
+          .from('focus_sessions')
+          .select('subject_id,duration_minutes')
+          .eq('user_id', userId)
+          .eq('completed', true)
+          .not('subject_id', 'is', null)
+          .gte('started_at', addDays(new Date(), -7).toISOString()),
+        supabase.from('tasks').select('subject_id,subject').eq('user_id', userId).neq('status', 'complete'),
+      ]);
+
       setIsLoading(false);
-      setScreenError('Log in to load your subjects.');
-      return;
-    }
 
-    setIsLoading(true);
-    setScreenError('');
+      const error = subjectsResult.error ?? sessionsResult.error ?? tasksResult.error;
 
-    const { data, error } = await supabase
-      .from('subjects')
-      .select(subjectColumns)
-      .eq('user_id', userId)
-      .order('created_at', { ascending: false });
+      if (error) {
+        setScreenError(error.message);
+        return;
+      }
 
-    if (error) {
-      setScreenError(error.message);
-      setIsLoading(false);
-      return;
-    }
+      const loadedSubjects = (subjectsResult.data ?? []) as SubjectRow[];
+      const minutes = new Map<string, number>();
+      (sessionsResult.data ?? []).forEach((row) => {
+        const id = row.subject_id as string;
+        minutes.set(id, (minutes.get(id) ?? 0) + (row.duration_minutes as number));
+      });
 
-    setSubjects((data ?? []).map(mapSubjectRow));
-    setIsLoading(false);
-  }, [userId]);
+      const idByName = new Map(loadedSubjects.map((subject) => [subject.name.trim().toLowerCase(), subject.id]));
+      const tasksPerSubject = new Map<string, number>();
+      (tasksResult.data ?? []).forEach((row) => {
+        const id = (row.subject_id as string | null) ?? idByName.get(String(row.subject ?? '').trim().toLowerCase());
 
-  useEffect(() => {
-    fetchSubjects();
-  }, [fetchSubjects]);
+        if (id) {
+          tasksPerSubject.set(id, (tasksPerSubject.get(id) ?? 0) + 1);
+        }
+      });
 
-  function openCreateModal() {
-    setEditingSubjectId(null);
-    setForm(emptyForm);
+      setSubjects(loadedSubjects);
+      setWeeklyMinutes(minutes);
+      setOpenTasks(tasksPerSubject);
+    },
+    [userId],
+  );
+
+  useFocusRefresh(fetchSubjects);
+
+  function openCreateSheet() {
+    setEditingSubject(null);
+    setForm({ color: subjectColorOptions[subjects.length % subjectColorOptions.length], name: '' });
     setFormError('');
-    setIsModalVisible(true);
+    setIsSheetVisible(true);
   }
 
-  function openEditModal(subject: StudySubject) {
-    setEditingSubjectId(subject.id);
-    setForm({
-      name: subject.name,
-      color: subject.color,
-    });
+  function openEditSheet(subject: SubjectRow) {
+    setEditingSubject(subject);
+    setForm({ color: subject.color, name: subject.name });
     setFormError('');
-    setIsModalVisible(true);
+    setIsSheetVisible(true);
   }
 
-  function closeModal() {
-    if (isSaving) {
-      return;
+  function closeSheet() {
+    if (!isSaving) {
+      setIsSheetVisible(false);
     }
-
-    setIsModalVisible(false);
-    setEditingSubjectId(null);
-    setForm(emptyForm);
-    setFormError('');
   }
 
   async function saveSubject() {
@@ -133,43 +148,12 @@ export default function SubjectsScreen() {
 
     setIsSaving(true);
     setFormError('');
-    setScreenError('');
 
-    const payload = buildSubjectPayload(form, {
-      user_id: userId,
-      includeUserId: !editingSubjectId,
-    });
-
-    if (editingSubjectId) {
-      const { data, error } = await supabase
-        .from('subjects')
-        .update(payload)
-        .eq('id', editingSubjectId)
-        .eq('user_id', userId)
-        .select(subjectColumns)
-        .single();
-
-      setIsSaving(false);
-
-      if (error) {
-        setFormError(error.message);
-        return;
-      }
-
-      setSubjects((currentSubjects) =>
-        currentSubjects.map((subject) =>
-          subject.id === editingSubjectId ? mapSubjectRow(data as SubjectRow) : subject,
-        ),
-      );
-      closeModal();
-      return;
-    }
-
-    const { data, error } = await supabase
-      .from('subjects')
-      .insert(payload)
-      .select(subjectColumns)
-      .single();
+    const payload = { color: form.color, name: form.name.trim() };
+    const request = editingSubject
+      ? supabase.from('subjects').update(payload).eq('id', editingSubject.id).eq('user_id', userId)
+      : supabase.from('subjects').insert({ ...payload, user_id: userId });
+    const { data, error } = await request.select('*').single();
 
     setIsSaving(false);
 
@@ -178,545 +162,246 @@ export default function SubjectsScreen() {
       return;
     }
 
-    setSubjects((currentSubjects) => [mapSubjectRow(data as SubjectRow), ...currentSubjects]);
-    closeModal();
+    const saved = data as SubjectRow;
+    setSubjects((current) =>
+      (editingSubject ? current.map((item) => (item.id === saved.id ? saved : item)) : [...current, saved]).sort(
+        (first, second) => first.name.localeCompare(second.name),
+      ),
+    );
+    setIsSheetVisible(false);
   }
 
-  async function deleteSubject(subjectId: string) {
+  async function deleteSubject(subject: SubjectRow) {
     if (!userId) {
       return;
     }
 
-    setActiveSubjectId(subjectId);
-    setScreenError('');
-    setFormError('');
+    const confirmed = await confirmAction({
+      message: `"${subject.name}" will be removed. Tasks keep their subject name, but lose the link.`,
+      title: 'Delete subject?',
+    });
 
-    const { error } = await supabase
-      .from('subjects')
-      .delete()
-      .eq('id', subjectId)
-      .eq('user_id', userId);
+    if (!confirmed) {
+      return;
+    }
 
-    setActiveSubjectId(null);
+    setIsDeleting(true);
+    const { error } = await supabase.from('subjects').delete().eq('id', subject.id).eq('user_id', userId);
+    setIsDeleting(false);
 
     if (error) {
-      setScreenError(error.message);
       setFormError(error.message);
       return;
     }
 
-    setSubjects((currentSubjects) =>
-      currentSubjects.filter((subject) => subject.id !== subjectId),
-    );
-
-    if (editingSubjectId === subjectId) {
-      closeModal();
-    }
+    setSubjects((current) => current.filter((item) => item.id !== subject.id));
+    setIsSheetVisible(false);
   }
 
   return (
-    <SafeAreaView style={[styles.safeArea, { backgroundColor: colors.background }]}>
-      <ScrollView contentContainerStyle={styles.container} showsVerticalScrollIndicator={false}>
-        <View style={styles.header}>
-          <View>
-            <Text style={[styles.title, { color: colors.text }]}>Subjects</Text>
-            <Text style={[styles.subtitle, { color: colors.muted }]}>Track your classes by color.</Text>
-          </View>
-          <View style={styles.headerActions}>
-            <Pressable onPress={openCreateModal} style={[styles.addButton, { backgroundColor: colors.primary }]}>
-              <MaterialIcons name="add" size={24} color="#FFFFFF" />
-            </Pressable>
-          </View>
-        </View>
+    <Screen onRefresh={() => fetchSubjects({ silent: true })}>
+      <ScreenHeader
+        left={
+          <IconButton
+            accessibilityLabel="Go back"
+            icon="arrow-back"
+            onPress={() => (router.canGoBack() ? router.back() : router.navigate('/'))}
+          />
+        }
+        right={<IconButton accessibilityLabel="Add subject" icon="add" onPress={openCreateSheet} tone="primary" />}
+        subtitle={`${subjects.length} subject${subjects.length === 1 ? '' : 's'}`}
+        title="Subjects"
+      />
 
-        {screenError ? (
-          <View style={[styles.errorCard, { backgroundColor: colors.dangerSoft, borderColor: colors.danger }]}>
-            <MaterialIcons name="error-outline" size={22} color={colors.danger} />
-            <Text style={[styles.errorText, { color: colors.danger }]}>{screenError}</Text>
-            <Pressable onPress={fetchSubjects} style={[styles.retryButton, { backgroundColor: colors.card }]}>
-              <Text style={[styles.retryButtonText, { color: colors.danger }]}>Retry</Text>
-            </Pressable>
-          </View>
-        ) : null}
+      {screenError ? <Banner actionLabel="Retry" message={screenError} onAction={() => fetchSubjects()} /> : null}
 
-        {isLoading ? (
-          <View style={[styles.loadingCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
-            <ActivityIndicator color={colors.primary} />
-            <Text style={[styles.loadingText, { color: colors.muted }]}>Loading your subjects...</Text>
-          </View>
-        ) : subjects.length === 0 ? (
-          <View style={[styles.emptyCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
-            <MaterialIcons name="menu-book" size={30} color={colors.muted} />
-            <Text style={[styles.emptyTitle, { color: colors.text }]}>No subjects yet</Text>
-            <Text style={[styles.emptyText, { color: colors.muted }]}>Add a class to organize tasks and focus sessions.</Text>
-          </View>
-        ) : (
-          subjects.map((subject) => (
-            <View key={subject.id} style={[styles.subjectCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
-              <View style={styles.cardHeader}>
-                <Pressable
-                  onPress={() =>
-                    router.push({ pathname: '/subject/[id]', params: { id: subject.id } })
-                  }
-                  style={styles.subjectNameRow}>
-                  <View style={[styles.subjectBadge, { backgroundColor: subject.color }]}>
-                    <MaterialIcons name="menu-book" size={20} color="#FFFFFF" />
+      {isLoading ? (
+        <LoadingState text="Loading your subjects…" />
+      ) : subjects.length === 0 ? (
+        <EmptyState
+          actionLabel="Add subject"
+          icon="menu-book"
+          onAction={openCreateSheet}
+          text="Add your classes to organize tasks, focus time and exam dates."
+          title="No subjects yet"
+        />
+      ) : (
+        <View style={styles.list}>
+          {subjects.map((subject) => {
+            const examIn = daysUntil(subject.exam_date);
+            const minutes = weeklyMinutes.get(subject.id) ?? 0;
+            const taskCount = openTasks.get(subject.id) ?? 0;
+
+            return (
+              <Card
+                key={subject.id}
+                onPress={() => router.push({ params: { id: subject.id }, pathname: '/subject/[id]' })}
+                style={styles.card}>
+                <View style={[styles.colorStrip, { backgroundColor: subject.color }]} />
+                <View style={styles.cardBody}>
+                  <View style={styles.cardTop}>
+                    <View style={[styles.badge, { backgroundColor: `${subject.color}22` }]}>
+                      <Text style={[styles.badgeText, { color: subject.color }]}>
+                        {subject.name.charAt(0).toUpperCase()}
+                      </Text>
+                    </View>
+                    <View style={styles.flex}>
+                      <Text numberOfLines={1} style={[styles.name, { color: colors.text }]}>
+                        {subject.name}
+                      </Text>
+                      <Text style={[styles.meta, { color: colors.muted }]}>
+                        {formatMinutes(minutes)} this week · {taskCount} open task{taskCount === 1 ? '' : 's'}
+                      </Text>
+                    </View>
+                    <IconButton
+                      accessibilityLabel={`Edit ${subject.name}`}
+                      icon="edit"
+                      onPress={() => openEditSheet(subject)}
+                      size={36}
+                    />
                   </View>
-                  <View style={styles.subjectCopy}>
-                    <Text style={[styles.subjectName, { color: colors.text }]}>{subject.name}</Text>
-                    <Text style={[styles.teacher, { color: colors.muted }]}>StudyPulse subject</Text>
-                  </View>
-                </Pressable>
-
-                <View style={styles.actionRow}>
-                  <Pressable onPress={() => openEditModal(subject)} style={[styles.iconButton, { backgroundColor: colors.elevated }]}>
-                    <MaterialIcons name="edit" size={20} color={colors.primary} />
-                  </Pressable>
-                  <Pressable
-                    disabled={activeSubjectId === subject.id}
-                    onPress={() => deleteSubject(subject.id)}
-                    style={[styles.iconButton, { backgroundColor: colors.elevated }]}>
-                    {activeSubjectId === subject.id ? (
-                      <ActivityIndicator color={colors.danger} size="small" />
+                  <View style={styles.badges}>
+                    {examIn !== null && examIn >= 0 ? (
+                      <Badge
+                        color={examIn <= 7 ? colors.danger : colors.warning}
+                        icon="school"
+                        label={`Exam ${formatCountdown(subject.exam_date)}`}
+                      />
                     ) : (
-                      <MaterialIcons name="delete-outline" size={21} color={colors.danger} />
+                      <Badge color={colors.muted} icon="event-busy" label="No exam date" />
                     )}
-                  </Pressable>
+                    {subject.difficulty ? (
+                      <Badge color={colors.primary} icon="trending-up" label={subject.difficulty} />
+                    ) : null}
+                  </View>
                 </View>
-              </View>
+              </Card>
+            );
+          })}
+        </View>
+      )}
 
-              <View style={[styles.progressTrack, { backgroundColor: colors.border }]}>
-                <View
-                  style={[
-                    styles.progressFill,
-                    { backgroundColor: subject.color, width: '100%' },
-                  ]}
-                />
-              </View>
-
-              <View style={styles.cardFooter}>
-                <View>
-                  <Text style={[styles.footerLabel, { color: colors.muted }]}>Color</Text>
-                  <Text style={[styles.footerValue, { color: colors.text }]}>{subject.color}</Text>
-                </View>
-                <View style={styles.hoursBox}>
-                  <Text style={[styles.hoursValue, { color: colors.text }]}>Active</Text>
-                  <Text style={[styles.hoursLabel, { color: colors.muted }]}>Subject</Text>
-                </View>
-              </View>
-            </View>
-          ))
-        )}
-      </ScrollView>
-
-      <Modal animationType="slide" transparent visible={isModalVisible} onRequestClose={closeModal}>
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-          style={styles.modalOverlay}>
-          <View style={[styles.modalCard, { backgroundColor: colors.card }]}>
-            <View style={styles.modalHeader}>
-              <View>
-                <Text style={[styles.modalTitle, { color: colors.text }]}>
-                  {editingSubjectId ? 'Edit subject' : 'Add subject'}
-                </Text>
-                <Text style={[styles.modalSubtitle, { color: colors.muted }]}>Choose a name and a color.</Text>
-              </View>
-              <Pressable onPress={closeModal} style={[styles.closeButton, { backgroundColor: colors.elevated }]}>
-                <MaterialIcons name="close" size={22} color={colors.muted} />
-              </Pressable>
-            </View>
-
-            <Text style={[styles.inputLabel, { color: colors.muted }]}>Name</Text>
-            <TextInput
-              onChangeText={(name) => setForm((currentForm) => ({ ...currentForm, name }))}
-              placeholder="Mathematics"
-              placeholderTextColor={colors.muted}
-              style={[styles.input, { backgroundColor: colors.background, borderColor: colors.border, color: colors.text }]}
-              value={form.name}
+      <Sheet
+        footer={
+          <>
+            {editingSubject ? (
+              <Button
+                icon="delete-outline"
+                label="Delete"
+                loading={isDeleting}
+                onPress={() => deleteSubject(editingSubject)}
+                variant="danger"
+              />
+            ) : null}
+            <Button
+              disabled={!canSave}
+              label={editingSubject ? 'Save changes' : 'Add subject'}
+              loading={isSaving}
+              onPress={saveSubject}
+              style={styles.flex}
             />
+          </>
+        }
+        onClose={closeSheet}
+        subtitle="Exam date and notes live on the subject page."
+        title={editingSubject ? 'Edit subject' : 'New subject'}
+        visible={isSheetVisible}>
+        {formError ? <Banner message={formError} /> : null}
+        <TextField
+          autoFocus={!editingSubject}
+          error={duplicateName ? 'You already have a subject with this name.' : undefined}
+          label="Name"
+          onChangeText={(name) => setForm((current) => ({ ...current, name }))}
+          placeholder="Mathematics"
+          value={form.name}
+        />
+        <FieldLabel text="Color" />
+        <View style={styles.colorGrid}>
+          {subjectColorOptions.map((color) => {
+            const active = form.color.toLowerCase() === color.toLowerCase();
 
-            <Text style={[styles.inputLabel, { color: colors.muted }]}>Color</Text>
-            <View style={styles.colorGrid}>
-              {colorOptions.map((color) => (
-                <Pressable
-                  key={color}
-                  onPress={() => setForm((currentForm) => ({ ...currentForm, color }))}
-                  style={[
-                    styles.colorSwatch,
-                    { backgroundColor: color },
-                    form.color === color && styles.colorSwatchActive,
-                  ]}>
-                  {form.color === color ? (
-                    <MaterialIcons name="check" size={20} color="#FFFFFF" />
-                  ) : null}
-                </Pressable>
-              ))}
-            </View>
-
-            {formError ? <Text style={[styles.formErrorText, { color: colors.danger }]}>{formError}</Text> : null}
-
-            <View style={styles.modalActions}>
-              {editingSubjectId ? (
-                <Pressable
-                  disabled={activeSubjectId === editingSubjectId}
-                  onPress={() => deleteSubject(editingSubjectId)}
-                  style={[styles.deleteButton, { backgroundColor: colors.dangerSoft }]}>
-                  <MaterialIcons name="delete-outline" size={20} color={colors.danger} />
-                  <Text style={[styles.deleteButtonText, { color: colors.danger }]}>Delete</Text>
-                </Pressable>
-              ) : null}
+            return (
               <Pressable
-                disabled={!canSave}
-                onPress={saveSubject}
-                style={[styles.saveButton, { backgroundColor: canSave ? colors.primary : colors.muted }]}>
-                {isSaving ? (
-                  <ActivityIndicator color="#FFFFFF" />
-                ) : (
-                  <Text style={styles.saveButtonText}>
-                    {editingSubjectId ? 'Save subject' : 'Add subject'}
-                  </Text>
-                )}
+                key={color}
+                accessibilityLabel={`Color ${color}`}
+                accessibilityRole="radio"
+                accessibilityState={{ selected: active }}
+                onPress={() => setForm((current) => ({ ...current, color }))}
+                style={[
+                  styles.swatch,
+                  { backgroundColor: color, borderColor: active ? colors.text : 'transparent' },
+                ]}>
+                {active ? <MaterialIcons color="#FFFFFF" name="check" size={20} /> : null}
               </Pressable>
-            </View>
-          </View>
-        </KeyboardAvoidingView>
-      </Modal>
-    </SafeAreaView>
+            );
+          })}
+        </View>
+      </Sheet>
+    </Screen>
   );
 }
 
-function mapSubjectRow(row: SubjectRow): StudySubject {
-  return {
-    id: row.id,
-    name: row.name,
-    color: row.color,
-  };
-}
-
-function buildSubjectPayload(
-  form: SubjectFormState,
-  options: { includeUserId: boolean; user_id: string },
-): SubjectMutationPayload {
-  const payload: SubjectMutationPayload = {
-    name: form.name.trim(),
-    color: form.color,
-  };
-
-  if (options.includeUserId) {
-    payload.user_id = options.user_id;
-  }
-
-  return payload;
-}
-
 const styles = StyleSheet.create({
-  safeArea: {
+  flex: {
     flex: 1,
-    backgroundColor: '#F8FAFC',
   },
-  container: {
-    padding: 20,
-    paddingBottom: 100,
+  list: {
+    gap: spacing.md,
   },
-  header: {
-    alignItems: 'center',
+  card: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginBottom: 20,
+    overflow: 'hidden',
+    padding: 0,
   },
-  title: {
-    color: '#0F172A',
-    fontSize: 32,
-    fontWeight: '800',
+  colorStrip: {
+    width: 5,
   },
-  subtitle: {
-    color: '#64748B',
-    fontSize: 15,
-    marginTop: 8,
-  },
-  addButton: {
-    alignItems: 'center',
-    backgroundColor: '#2563EB',
-    borderRadius: 8,
-    height: 46,
-    justifyContent: 'center',
-    width: 46,
-  },
-  headerActions: {
-    flexDirection: 'row',
-    gap: 10,
-  },
-  loadingCard: {
-    alignItems: 'center',
-    backgroundColor: '#FFFFFF',
-    borderColor: '#E2E8F0',
-    borderRadius: 8,
-    borderWidth: 1,
-    flexDirection: 'row',
-    gap: 10,
-    justifyContent: 'center',
-    marginBottom: 14,
-    padding: 18,
-  },
-  loadingText: {
-    color: '#64748B',
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  errorCard: {
-    alignItems: 'center',
-    backgroundColor: '#FEF2F2',
-    borderColor: '#FECACA',
-    borderRadius: 8,
-    borderWidth: 1,
-    flexDirection: 'row',
-    gap: 10,
-    marginBottom: 14,
+  cardBody: {
+    flex: 1,
     padding: 14,
   },
-  errorText: {
-    color: '#B91C1C',
-    flex: 1,
-    fontSize: 13,
-    fontWeight: '700',
-    lineHeight: 18,
-  },
-  retryButton: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-  },
-  retryButtonText: {
-    color: '#DC2626',
-    fontSize: 12,
-    fontWeight: '900',
-  },
-  emptyCard: {
-    alignItems: 'center',
-    backgroundColor: '#FFFFFF',
-    borderColor: '#E2E8F0',
-    borderRadius: 8,
-    borderWidth: 1,
-    padding: 28,
-  },
-  emptyTitle: {
-    color: '#0F172A',
-    fontSize: 18,
-    fontWeight: '900',
-    marginTop: 12,
-  },
-  emptyText: {
-    color: '#64748B',
-    fontSize: 14,
-    lineHeight: 20,
-    marginTop: 5,
-    textAlign: 'center',
-  },
-  subjectCard: {
-    backgroundColor: '#FFFFFF',
-    borderColor: '#E2E8F0',
-    borderRadius: 8,
-    borderWidth: 1,
-    marginBottom: 14,
-    padding: 16,
-  },
-  cardHeader: {
+  cardTop: {
     alignItems: 'center',
     flexDirection: 'row',
-    justifyContent: 'space-between',
+    gap: spacing.md,
   },
-  subjectNameRow: {
+  badge: {
     alignItems: 'center',
-    flex: 1,
-    flexDirection: 'row',
-    gap: 12,
-    paddingRight: 12,
-  },
-  subjectBadge: {
-    alignItems: 'center',
-    borderRadius: 8,
+    borderRadius: radius.md,
     height: 44,
     justifyContent: 'center',
     width: 44,
   },
-  subjectCopy: {
-    flex: 1,
-  },
-  subjectName: {
-    color: '#0F172A',
-    fontSize: 17,
+  badgeText: {
+    fontSize: 18,
     fontWeight: '800',
   },
-  teacher: {
-    color: '#64748B',
-    fontSize: 13,
-    marginTop: 3,
-  },
-  actionRow: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  iconButton: {
-    alignItems: 'center',
-    backgroundColor: '#F8FAFC',
-    borderRadius: 8,
-    height: 36,
-    justifyContent: 'center',
-    width: 36,
-  },
-  progressTrack: {
-    backgroundColor: '#E2E8F0',
-    borderRadius: 999,
-    height: 8,
-    marginTop: 18,
-    overflow: 'hidden',
-  },
-  progressFill: {
-    borderRadius: 999,
-    height: '100%',
-  },
-  cardFooter: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginTop: 18,
-  },
-  footerLabel: {
-    color: '#94A3B8',
-    fontSize: 12,
-    fontWeight: '800',
-    textTransform: 'uppercase',
-  },
-  footerValue: {
-    color: '#334155',
-    fontSize: 14,
-    fontWeight: '700',
-    marginTop: 4,
-  },
-  hoursBox: {
-    alignItems: 'flex-end',
-  },
-  hoursValue: {
-    color: '#0F172A',
-    fontSize: 15,
-    fontWeight: '900',
-  },
-  hoursLabel: {
-    color: '#64748B',
-    fontSize: 12,
-    marginTop: 3,
-  },
-  modalOverlay: {
-    backgroundColor: 'rgba(15, 23, 42, 0.38)',
-    flex: 1,
-    justifyContent: 'flex-end',
-  },
-  modalCard: {
-    backgroundColor: '#FFFFFF',
-    borderTopLeftRadius: 8,
-    borderTopRightRadius: 8,
-    maxHeight: '92%',
-    padding: 20,
-  },
-  modalHeader: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginBottom: 16,
-  },
-  modalTitle: {
-    color: '#0F172A',
-    fontSize: 24,
-    fontWeight: '900',
-  },
-  modalSubtitle: {
-    color: '#64748B',
-    fontSize: 13,
-    marginTop: 4,
-  },
-  closeButton: {
-    alignItems: 'center',
-    backgroundColor: '#F1F5F9',
-    borderRadius: 8,
-    height: 40,
-    justifyContent: 'center',
-    width: 40,
-  },
-  inputLabel: {
-    color: '#334155',
-    fontSize: 13,
-    fontWeight: '900',
-    marginBottom: 8,
-    marginTop: 12,
-    textTransform: 'uppercase',
-  },
-  input: {
-    backgroundColor: '#F8FAFC',
-    borderColor: '#CBD5E1',
-    borderRadius: 8,
-    borderWidth: 1,
-    color: '#0F172A',
+  name: {
     fontSize: 16,
     fontWeight: '700',
-    minHeight: 50,
-    paddingHorizontal: 14,
+  },
+  meta: {
+    fontSize: 13,
+    marginTop: 2,
+  },
+  badges: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginTop: spacing.md,
   },
   colorGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 10,
+    gap: spacing.md,
+    marginBottom: spacing.lg,
   },
-  colorSwatch: {
+  swatch: {
     alignItems: 'center',
-    borderColor: '#FFFFFF',
-    borderRadius: 8,
+    borderRadius: radius.pill,
     borderWidth: 3,
-    height: 46,
+    height: 44,
     justifyContent: 'center',
-    width: 46,
-  },
-  colorSwatchActive: {
-    borderColor: '#0F172A',
-  },
-  formErrorText: {
-    color: '#DC2626',
-    fontSize: 13,
-    fontWeight: '700',
-    lineHeight: 18,
-    marginTop: 14,
-  },
-  modalActions: {
-    flexDirection: 'row',
-    gap: 10,
-    marginTop: 22,
-    paddingBottom: 12,
-  },
-  deleteButton: {
-    alignItems: 'center',
-    backgroundColor: '#FEF2F2',
-    borderRadius: 8,
-    flexDirection: 'row',
-    gap: 7,
-    justifyContent: 'center',
-    paddingHorizontal: 14,
-  },
-  deleteButtonText: {
-    color: '#DC2626',
-    fontSize: 15,
-    fontWeight: '900',
-  },
-  saveButton: {
-    alignItems: 'center',
-    backgroundColor: '#2563EB',
-    borderRadius: 8,
-    flex: 1,
-    minHeight: 52,
-    justifyContent: 'center',
-  },
-  saveButtonText: {
-    color: '#FFFFFF',
-    fontSize: 15,
-    fontWeight: '900',
+    width: 44,
   },
 });

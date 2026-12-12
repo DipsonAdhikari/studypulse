@@ -1,12 +1,38 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { router, useLocalSearchParams } from 'expo-router';
-import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useCallback, useState } from 'react';
+import { StyleSheet, Text, View } from 'react-native';
 
+import {
+  Badge,
+  Banner,
+  Button,
+  Card,
+  ChipGroup,
+  IconButton,
+  LoadingState,
+  SectionHeader,
+  SegmentedControl,
+  StatTile,
+  TextField,
+} from '@/components/ui/primitives';
+import { Screen, ScreenHeader } from '@/components/ui/screen';
+import { radius, spacing } from '@/constants/app-theme';
 import { useAuth } from '@/contexts/auth-context';
 import { usePreferences } from '@/contexts/preferences-context';
+import { LoadOptions, useFocusRefresh } from '@/hooks/use-focus-refresh';
+import {
+  addDays,
+  daysUntil,
+  formatCountdown,
+  formatMinutes,
+  formatRelativeDate,
+  isValidDateKey,
+  toDateKey,
+} from '@/lib/date';
 import { supabase } from '@/lib/supabase';
+
+type Difficulty = 'Easy' | 'Medium' | 'Hard';
 
 type SubjectDetail = {
   color: string;
@@ -17,7 +43,7 @@ type SubjectDetail = {
   name: string;
 };
 
-const difficultyOptions = ['Easy', 'Medium', 'Hard'];
+type OpenTask = { due_date: string; id: string; title: string };
 
 export default function SubjectDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -25,50 +51,92 @@ export default function SubjectDetailScreen() {
   const { colors } = usePreferences();
   const userId = session?.user.id;
   const [subject, setSubject] = useState<SubjectDetail | null>(null);
+  const [tasks, setTasks] = useState<OpenTask[]>([]);
+  const [totalMinutes, setTotalMinutes] = useState(0);
+  const [weekMinutes, setWeekMinutes] = useState(0);
   const [examDate, setExamDate] = useState('');
-  const [difficulty, setDifficulty] = useState('Medium');
+  const [difficulty, setDifficulty] = useState<Difficulty>('Medium');
   const [description, setDescription] = useState('');
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [screenError, setScreenError] = useState('');
   const [message, setMessage] = useState('');
 
-  const loadSubject = useCallback(async () => {
-    if (!id || !userId) {
+  const examError = examDate && !isValidDateKey(examDate) ? 'Use the format YYYY-MM-DD.' : '';
+  const isDirty =
+    !!subject &&
+    ((subject.exam_date ?? '') !== examDate ||
+      (subject.difficulty ?? 'Medium') !== difficulty ||
+      (subject.description ?? '') !== description);
+
+  const loadSubject = useCallback(
+    async (options?: LoadOptions) => {
+      if (!id || !userId) {
+        setIsLoading(false);
+        return;
+      }
+
+      if (!options?.silent) {
+        setIsLoading(true);
+      }
+
+      setScreenError('');
+
+      const [subjectResult, sessionsResult] = await Promise.all([
+        supabase
+          .from('subjects')
+          .select('id,name,color,exam_date,difficulty,description')
+          .eq('id', id)
+          .eq('user_id', userId)
+          .single(),
+        supabase
+          .from('focus_sessions')
+          .select('duration_minutes,started_at')
+          .eq('user_id', userId)
+          .eq('subject_id', id)
+          .eq('completed', true),
+      ]);
+
+      if (subjectResult.error) {
+        setIsLoading(false);
+        setScreenError(
+          `${subjectResult.error.message}. If this mentions missing columns, run supabase/subjects_metadata.sql.`,
+        );
+        return;
+      }
+
+      const loaded = subjectResult.data as SubjectDetail;
+      const tasksResult = await supabase
+        .from('tasks')
+        .select('id,title,due_date')
+        .eq('user_id', userId)
+        .neq('status', 'complete')
+        .or(`subject_id.eq.${loaded.id},subject.eq."${loaded.name.replace(/"/g, '')}"`)
+        .order('due_date', { ascending: true });
+
       setIsLoading(false);
-      return;
-    }
 
-    setIsLoading(true);
-    setScreenError('');
+      const sessions = (sessionsResult.data ?? []) as { duration_minutes: number; started_at: string }[];
+      const weekStart = addDays(new Date(), -7);
+      setTotalMinutes(sessions.reduce((sum, row) => sum + row.duration_minutes, 0));
+      setWeekMinutes(
+        sessions
+          .filter((row) => new Date(row.started_at) >= weekStart)
+          .reduce((sum, row) => sum + row.duration_minutes, 0),
+      );
+      setTasks((tasksResult.data ?? []) as OpenTask[]);
+      setSubject(loaded);
+      setExamDate(loaded.exam_date ?? '');
+      setDifficulty((loaded.difficulty as Difficulty | null) || 'Medium');
+      setDescription(loaded.description ?? '');
+    },
+    [id, userId],
+  );
 
-    const { data, error } = await supabase
-      .from('subjects')
-      .select('id,name,color,exam_date,difficulty,description')
-      .eq('id', id)
-      .eq('user_id', userId)
-      .single();
-
-    setIsLoading(false);
-
-    if (error) {
-      setScreenError(`${error.message}. If this mentions missing columns, run supabase/subjects_metadata.sql.`);
-      return;
-    }
-
-    const loadedSubject = data as SubjectDetail;
-    setSubject(loadedSubject);
-    setExamDate(loadedSubject.exam_date ?? '');
-    setDifficulty(loadedSubject.difficulty ?? 'Medium');
-    setDescription(loadedSubject.description ?? '');
-  }, [id, userId]);
-
-  useEffect(() => {
-    loadSubject();
-  }, [loadSubject]);
+  useFocusRefresh(loadSubject);
 
   async function saveSubjectDetails() {
-    if (!id || !userId) {
+    if (!id || !userId || examError) {
       return;
     }
 
@@ -76,15 +144,12 @@ export default function SubjectDetailScreen() {
     setScreenError('');
     setMessage('');
 
-    const { error } = await supabase
-      .from('subjects')
-      .update({
-        description: description.trim() || null,
-        difficulty,
-        exam_date: examDate.trim() || null,
-      })
-      .eq('id', id)
-      .eq('user_id', userId);
+    const payload = {
+      description: description.trim() || null,
+      difficulty,
+      exam_date: examDate.trim() || null,
+    };
+    const { error } = await supabase.from('subjects').update(payload).eq('id', id).eq('user_id', userId);
 
     setIsSaving(false);
 
@@ -93,240 +158,203 @@ export default function SubjectDetailScreen() {
       return;
     }
 
+    setSubject((current) => (current ? { ...current, ...payload } : current));
     setMessage('Subject details saved.');
   }
 
+  const color = subject?.color ?? colors.primary;
+  const examIn = daysUntil(subject?.exam_date);
+
   return (
-    <SafeAreaView style={[styles.safeArea, { backgroundColor: colors.background }]}>
-      <ScrollView contentContainerStyle={styles.container} showsVerticalScrollIndicator={false}>
-        <View style={styles.header}>
-          <Pressable onPress={() => router.back()} style={[styles.iconButton, { backgroundColor: colors.elevated }]}>
-            <MaterialIcons name="arrow-back" size={22} color={colors.primary} />
-          </Pressable>
-          <View style={styles.headerCopy}>
-            <Text style={[styles.title, { color: colors.text }]}>{subject?.name ?? 'Subject'}</Text>
-            <Text style={[styles.subtitle, { color: colors.muted }]}>Exam date, difficulty, and study notes.</Text>
-          </View>
-        </View>
+    <Screen edges={['top', 'left', 'right', 'bottom']} onRefresh={() => loadSubject({ silent: true })}>
+      <ScreenHeader
+        left={<IconButton accessibilityLabel="Go back" icon="arrow-back" onPress={() => router.back()} />}
+        title={subject?.name ?? 'Subject'}
+      />
 
-        {screenError ? (
-          <View style={[styles.feedbackCard, { backgroundColor: colors.dangerSoft, borderColor: colors.danger }]}>
-            <MaterialIcons name="error-outline" size={20} color={colors.danger} />
-            <Text style={[styles.feedbackText, { color: colors.danger }]}>{screenError}</Text>
-          </View>
-        ) : null}
+      {screenError ? <Banner actionLabel="Retry" message={screenError} onAction={() => loadSubject()} /> : null}
+      {message ? <Banner message={message} tone="success" /> : null}
 
-        {message ? (
-          <View style={[styles.feedbackCard, { backgroundColor: colors.successSoft, borderColor: colors.success }]}>
-            <MaterialIcons name="check-circle" size={20} color={colors.success} />
-            <Text style={[styles.feedbackText, { color: colors.success }]}>{message}</Text>
-          </View>
-        ) : null}
-
-        {isLoading ? (
-          <View style={[styles.card, styles.loadingCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
-            <ActivityIndicator color={colors.primary} />
-            <Text style={[styles.loadingText, { color: colors.muted }]}>Loading subject...</Text>
-          </View>
-        ) : (
-          <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
-            <View style={styles.subjectBanner}>
-              <View style={[styles.subjectDot, { backgroundColor: subject?.color ?? colors.primary }]} />
-              <View style={styles.subjectBannerCopy}>
-                <Text style={[styles.subjectName, { color: colors.text }]}>{subject?.name}</Text>
-                <Text style={[styles.subjectMeta, { color: colors.muted }]}>
-                  {examDate || 'No exam date'} · {difficulty}
+      {isLoading ? (
+        <LoadingState text="Loading subject…" />
+      ) : subject ? (
+        <>
+          <View style={[styles.hero, { backgroundColor: color }]}>
+            <View style={styles.heroRow}>
+              <View style={styles.heroIcon}>
+                <MaterialIcons color="#FFFFFF" name="menu-book" size={24} />
+              </View>
+              <View style={styles.flex}>
+                <Text style={styles.heroTitle}>{subject.name}</Text>
+                <Text style={styles.heroMeta}>
+                  {examIn !== null && examIn >= 0
+                    ? `Exam ${formatCountdown(subject.exam_date)} · ${formatRelativeDate(subject.exam_date)}`
+                    : 'No upcoming exam'}
                 </Text>
               </View>
             </View>
+            <Button
+              icon="play-arrow"
+              label="Focus on this subject"
+              onPress={() => router.navigate({ params: { subjectId: subject.id }, pathname: '/timer' })}
+              style={styles.heroButton}
+              variant="secondary"
+            />
+          </View>
 
-            <Text style={[styles.inputLabel, { color: colors.muted }]}>Exam date</Text>
-            <TextInput
+          <View style={styles.stats}>
+            <StatTile icon="date-range" label="Last 7 days" tint={color} value={formatMinutes(weekMinutes)} />
+            <StatTile icon="all-inclusive" label="All time" tint={color} value={formatMinutes(totalMinutes)} />
+            <StatTile icon="assignment" label="Open tasks" tint={color} value={tasks.length} />
+          </View>
+
+          {tasks.length ? (
+            <>
+              <SectionHeader actionLabel="All tasks" onAction={() => router.navigate('/tasks')} title="Open tasks" />
+              <Card style={styles.taskCard}>
+                {tasks.slice(0, 5).map((task, index) => {
+                  const diff = daysUntil(task.due_date);
+
+                  return (
+                    <View
+                      key={task.id}
+                      style={[
+                        styles.taskRow,
+                        index > 0 && { borderTopColor: colors.border, borderTopWidth: StyleSheet.hairlineWidth },
+                      ]}>
+                      <Text numberOfLines={1} style={[styles.taskTitle, { color: colors.text }]}>
+                        {task.title}
+                      </Text>
+                      <Badge
+                        color={diff !== null && diff < 0 ? colors.danger : colors.muted}
+                        label={diff !== null && diff < 0 ? 'Overdue' : formatRelativeDate(task.due_date)}
+                      />
+                    </View>
+                  );
+                })}
+              </Card>
+            </>
+          ) : null}
+
+          <SectionHeader title="Details" />
+          <Card>
+            <TextField
+              autoCapitalize="none"
+              error={examError}
+              hint="Leave empty if there is no exam."
+              icon="event"
+              label="Exam date"
               onChangeText={setExamDate}
-              placeholder="2026-06-15"
-              placeholderTextColor={colors.muted}
-              style={[styles.input, { backgroundColor: colors.background, borderColor: colors.border, color: colors.text }]}
+              placeholder="YYYY-MM-DD"
               value={examDate}
             />
+            <ChipGroup
+              onSelect={setExamDate}
+              options={[
+                { label: 'In 1 week', value: toDateKey(addDays(new Date(), 7)) },
+                { label: 'In 2 weeks', value: toDateKey(addDays(new Date(), 14)) },
+                { label: 'In 1 month', value: toDateKey(addDays(new Date(), 30)) },
+                { label: 'Clear', value: '' },
+              ]}
+              selected={examDate}
+            />
 
-            <Text style={[styles.inputLabel, { color: colors.muted }]}>Difficulty</Text>
-            <View style={styles.chipRow}>
-              {difficultyOptions.map((option) => (
-                <Pressable
-                  key={option}
-                  onPress={() => setDifficulty(option)}
-                  style={[
-                    styles.chip,
-                    {
-                      backgroundColor: difficulty === option ? colors.primary : colors.background,
-                      borderColor: colors.border,
-                    },
-                  ]}>
-                  <Text style={[styles.chipText, { color: difficulty === option ? '#FFFFFF' : colors.text }]}>
-                    {option}
-                  </Text>
-                </Pressable>
-              ))}
+            <View style={styles.field}>
+              <Text style={[styles.label, { color: colors.muted }]}>DIFFICULTY</Text>
+              <SegmentedControl
+                onChange={setDifficulty}
+                options={[
+                  { label: 'Easy', value: 'Easy' },
+                  { label: 'Medium', value: 'Medium' },
+                  { label: 'Hard', value: 'Hard' },
+                ]}
+                value={difficulty}
+              />
             </View>
 
-            <Text style={[styles.inputLabel, { color: colors.muted }]}>Description</Text>
-            <TextInput
+            <TextField
+              label="Notes"
               multiline
               onChangeText={setDescription}
-              placeholder="Add study notes, exam scope, or teacher reminders."
-              placeholderTextColor={colors.muted}
-              style={[
-                styles.input,
-                styles.textArea,
-                { backgroundColor: colors.background, borderColor: colors.border, color: colors.text },
-              ]}
-              textAlignVertical="top"
+              placeholder="Exam scope, teacher reminders, weak topics…"
               value={description}
             />
 
-            <Pressable
-              disabled={isSaving}
+            <Button
+              disabled={!isDirty || !!examError}
+              label={isDirty ? 'Save details' : 'Saved'}
+              loading={isSaving}
               onPress={saveSubjectDetails}
-              style={[styles.primaryButton, { backgroundColor: isSaving ? colors.muted : colors.primary }]}>
-              {isSaving ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.primaryButtonText}>Save subject</Text>}
-            </Pressable>
-          </View>
-        )}
-      </ScrollView>
-    </SafeAreaView>
+            />
+          </Card>
+        </>
+      ) : null}
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  safeArea: {
+  flex: {
     flex: 1,
   },
-  container: {
-    padding: 20,
-    paddingBottom: 100,
+  hero: {
+    borderRadius: radius.xl,
+    padding: spacing.xl,
   },
-  header: {
+  heroRow: {
     alignItems: 'center',
     flexDirection: 'row',
-    gap: 12,
-    marginBottom: 18,
+    gap: spacing.md,
   },
-  iconButton: {
+  heroIcon: {
     alignItems: 'center',
-    borderRadius: 16,
-    height: 44,
-    justifyContent: 'center',
-    width: 44,
-  },
-  headerCopy: {
-    flex: 1,
-  },
-  title: {
-    fontSize: 30,
-    fontWeight: '900',
-  },
-  subtitle: {
-    fontSize: 14,
-    fontWeight: '700',
-    lineHeight: 20,
-    marginTop: 3,
-  },
-  feedbackCard: {
-    alignItems: 'center',
-    borderRadius: 18,
-    borderWidth: 1,
-    flexDirection: 'row',
-    gap: 10,
-    marginBottom: 14,
-    padding: 12,
-  },
-  feedbackText: {
-    flex: 1,
-    fontSize: 13,
-    fontWeight: '700',
-    lineHeight: 18,
-  },
-  card: {
-    borderRadius: 24,
-    borderWidth: 1,
-    padding: 18,
-  },
-  loadingCard: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    gap: 10,
-  },
-  loadingText: {
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  subjectBanner: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    gap: 12,
-    marginBottom: 18,
-  },
-  subjectDot: {
-    borderRadius: 18,
+    backgroundColor: 'rgba(255,255,255,0.22)',
+    borderRadius: radius.md,
     height: 48,
+    justifyContent: 'center',
     width: 48,
   },
-  subjectBannerCopy: {
-    flex: 1,
-  },
-  subjectName: {
-    fontSize: 20,
-    fontWeight: '900',
-  },
-  subjectMeta: {
-    fontSize: 13,
-    fontWeight: '800',
-    marginTop: 4,
-  },
-  inputLabel: {
-    fontSize: 12,
-    fontWeight: '900',
-    marginBottom: 8,
-    marginTop: 12,
-    textTransform: 'uppercase',
-  },
-  input: {
-    borderRadius: 16,
-    borderWidth: 1,
-    fontSize: 15,
-    fontWeight: '800',
-    minHeight: 50,
-    paddingHorizontal: 14,
-  },
-  textArea: {
-    minHeight: 110,
-    paddingTop: 14,
-  },
-  chipRow: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  chip: {
-    borderRadius: 999,
-    borderWidth: 1,
-    justifyContent: 'center',
-    minHeight: 40,
-    paddingHorizontal: 14,
-  },
-  chipText: {
-    fontSize: 13,
-    fontWeight: '900',
-  },
-  primaryButton: {
-    alignItems: 'center',
-    borderRadius: 18,
-    justifyContent: 'center',
-    marginTop: 18,
-    minHeight: 52,
-  },
-  primaryButtonText: {
+  heroTitle: {
     color: '#FFFFFF',
-    fontSize: 15,
-    fontWeight: '900',
+    fontSize: 22,
+    fontWeight: '800',
+  },
+  heroMeta: {
+    color: 'rgba(255,255,255,0.85)',
+    fontSize: 13,
+    fontWeight: '500',
+    marginTop: 2,
+  },
+  heroButton: {
+    backgroundColor: '#FFFFFF',
+    marginTop: spacing.lg,
+  },
+  stats: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: spacing.md,
+  },
+  taskCard: {
+    paddingVertical: 4,
+  },
+  taskRow: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: spacing.md,
+    paddingVertical: 12,
+  },
+  taskTitle: {
+    flex: 1,
+    fontSize: 14,
+    fontWeight: '500',
+  },
+  field: {
+    marginBottom: spacing.lg,
+  },
+  label: {
+    fontSize: 12,
+    fontWeight: '700',
+    letterSpacing: 0.6,
+    marginBottom: spacing.sm,
   },
 });

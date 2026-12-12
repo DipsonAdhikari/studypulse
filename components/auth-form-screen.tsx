@@ -1,18 +1,12 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { Link } from 'expo-router';
 import { useState } from 'react';
-import {
-  ActivityIndicator,
-  KeyboardAvoidingView,
-  Platform,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+
+import { Banner, Button, Card, TextField } from '@/components/ui/primitives';
+import { radius, spacing } from '@/constants/app-theme';
+import { usePreferences } from '@/contexts/preferences-context';
 
 type AuthFormScreenProps = {
   footerHref: '/sign-in' | '/sign-up';
@@ -24,6 +18,8 @@ type AuthFormScreenProps = {
   title: string;
 };
 
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
 export function AuthFormScreen({
   footerHref,
   footerLabel,
@@ -33,13 +29,16 @@ export function AuthFormScreen({
   subtitle,
   title,
 }: AuthFormScreenProps) {
+  const { colors } = usePreferences();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
   const [successMessage, setSuccessMessage] = useState('');
 
-  const canSubmit = email.trim().length > 0 && password.length >= 6 && !isSubmitting;
+  const emailError = email.length > 0 && !EMAIL_PATTERN.test(email.trim()) ? 'Enter a valid email address.' : '';
+  const canSubmit = EMAIL_PATTERN.test(email.trim()) && password.length >= 6 && !isSubmitting;
 
   async function handleSubmit() {
     if (!canSubmit) {
@@ -64,74 +63,71 @@ export function AuthFormScreen({
   }
 
   return (
-    <SafeAreaView style={styles.safeArea}>
-      <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        style={styles.keyboardView}>
+    <SafeAreaView style={[styles.safeArea, { backgroundColor: colors.background }]}>
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.flex}>
         <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
-          <View style={styles.brandRow}>
-            <View style={styles.logo}>
-              <Text style={styles.logoText}>S</Text>
+          <View style={styles.brand}>
+            <View style={[styles.logo, { backgroundColor: colors.primary }]}>
+              <MaterialIcons color={colors.onPrimary} name="bolt" size={30} />
             </View>
-            <Text style={styles.brand}>StudyPulse</Text>
+            <Text style={[styles.brandName, { color: colors.text }]}>StudyPulse</Text>
+            <Text style={[styles.brandTagline, { color: colors.muted }]}>Plan it. Focus. Keep the streak.</Text>
           </View>
 
-          <View style={styles.card}>
-            <Text style={styles.title}>{title}</Text>
-            <Text style={styles.subtitle}>{subtitle}</Text>
+          <Card style={styles.card}>
+            <Text style={[styles.title, { color: colors.text }]}>{title}</Text>
+            <Text style={[styles.subtitle, { color: colors.muted }]}>{subtitle}</Text>
 
-            <Text style={styles.inputLabel}>Email</Text>
-            <View style={styles.inputWrap}>
-              <MaterialIcons name="mail-outline" size={20} color="#64748B" />
-              <TextInput
-                autoCapitalize="none"
-                autoComplete="email"
-                keyboardType="email-address"
-                onChangeText={setEmail}
-                placeholder="you@example.com"
-                placeholderTextColor="#94A3B8"
-                style={styles.input}
-                textContentType="emailAddress"
-                value={email}
-              />
-            </View>
+            {errorMessage ? <Banner message={errorMessage} /> : null}
+            {successMessage ? <Banner message={successMessage} tone="success" /> : null}
 
-            <Text style={styles.inputLabel}>Password</Text>
-            <View style={styles.inputWrap}>
-              <MaterialIcons name="lock-outline" size={20} color="#64748B" />
-              <TextInput
+            <TextField
+              autoCapitalize="none"
+              autoComplete="email"
+              error={emailError}
+              icon="mail-outline"
+              keyboardType="email-address"
+              label="Email"
+              onChangeText={setEmail}
+              placeholder="you@example.com"
+              returnKeyType="next"
+              textContentType="emailAddress"
+              value={email}
+            />
+
+            <View>
+              <TextField
                 autoCapitalize="none"
+                hint={password.length > 0 && password.length < 6 ? 'Use at least 6 characters.' : undefined}
+                icon="lock-outline"
+                label="Password"
                 onChangeText={setPassword}
+                onSubmitEditing={handleSubmit}
                 placeholder="At least 6 characters"
-                placeholderTextColor="#94A3B8"
-                secureTextEntry
-                style={styles.input}
+                returnKeyType="go"
+                secureTextEntry={!showPassword}
                 textContentType="password"
                 value={password}
               />
+              <Pressable
+                accessibilityLabel={showPassword ? 'Hide password' : 'Show password'}
+                accessibilityRole="button"
+                hitSlop={10}
+                onPress={() => setShowPassword((value) => !value)}
+                style={styles.eye}>
+                <MaterialIcons color={colors.muted} name={showPassword ? 'visibility-off' : 'visibility'} size={20} />
+              </Pressable>
             </View>
 
-            {errorMessage ? <Text style={styles.errorText}>{errorMessage}</Text> : null}
-            {successMessage ? <Text style={styles.successText}>{successMessage}</Text> : null}
+            <Button disabled={!canSubmit} label={submitLabel} loading={isSubmitting} onPress={handleSubmit} />
 
-            <Pressable
-              disabled={!canSubmit}
-              onPress={handleSubmit}
-              style={[styles.submitButton, !canSubmit && styles.submitButtonDisabled]}>
-              {isSubmitting ? (
-                <ActivityIndicator color="#FFFFFF" />
-              ) : (
-                <Text style={styles.submitButtonText}>{submitLabel}</Text>
-              )}
-            </Pressable>
-
-            <View style={styles.footerRow}>
-              <Text style={styles.footerText}>{footerText}</Text>
-              <Link href={footerHref} style={styles.footerLink}>
+            <View style={styles.footer}>
+              <Text style={[styles.footerText, { color: colors.muted }]}>{footerText}</Text>
+              <Link href={footerHref} replace style={[styles.footerLink, { color: colors.primary }]}>
                 {footerLabel}
               </Link>
             </View>
-          </View>
+          </Card>
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
@@ -141,131 +137,70 @@ export function AuthFormScreen({
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: '#F8FAFC',
   },
-  keyboardView: {
+  flex: {
     flex: 1,
   },
   container: {
+    alignSelf: 'center',
     flexGrow: 1,
     justifyContent: 'center',
-    padding: 20,
+    maxWidth: 480,
+    padding: spacing.xl,
+    width: '100%',
   },
-  brandRow: {
+  brand: {
     alignItems: 'center',
-    flexDirection: 'row',
-    gap: 12,
-    marginBottom: 22,
+    marginBottom: spacing.xxl,
   },
   logo: {
     alignItems: 'center',
-    backgroundColor: '#DBEAFE',
-    borderRadius: 8,
-    height: 48,
+    borderRadius: radius.lg,
+    height: 60,
     justifyContent: 'center',
-    width: 48,
+    marginBottom: spacing.md,
+    width: 60,
   },
-  logoText: {
-    color: '#1D4ED8',
-    fontSize: 24,
-    fontWeight: '900',
+  brandName: {
+    fontSize: 26,
+    fontWeight: '800',
+    letterSpacing: -0.4,
   },
-  brand: {
-    color: '#0F172A',
-    fontSize: 22,
-    fontWeight: '900',
+  brandTagline: {
+    fontSize: 14,
+    marginTop: 4,
   },
   card: {
-    backgroundColor: '#FFFFFF',
-    borderColor: '#E2E8F0',
-    borderRadius: 8,
-    borderWidth: 1,
-    padding: 20,
+    padding: spacing.xl,
   },
   title: {
-    color: '#0F172A',
-    fontSize: 30,
-    fontWeight: '900',
+    fontSize: 24,
+    fontWeight: '800',
   },
   subtitle: {
-    color: '#64748B',
-    fontSize: 15,
-    lineHeight: 22,
-    marginBottom: 20,
-    marginTop: 8,
+    fontSize: 14,
+    lineHeight: 20,
+    marginBottom: spacing.xl,
+    marginTop: 6,
   },
-  inputLabel: {
-    color: '#334155',
-    fontSize: 13,
-    fontWeight: '900',
-    marginBottom: 8,
-    marginTop: 12,
-    textTransform: 'uppercase',
+  eye: {
+    position: 'absolute',
+    right: 14,
+    top: 39,
   },
-  inputWrap: {
-    alignItems: 'center',
-    backgroundColor: '#F8FAFC',
-    borderColor: '#CBD5E1',
-    borderRadius: 8,
-    borderWidth: 1,
-    flexDirection: 'row',
-    gap: 10,
-    minHeight: 52,
-    paddingHorizontal: 14,
-  },
-  input: {
-    color: '#0F172A',
-    flex: 1,
-    fontSize: 16,
-    fontWeight: '700',
-    minHeight: 50,
-  },
-  errorText: {
-    color: '#DC2626',
-    fontSize: 13,
-    fontWeight: '700',
-    lineHeight: 19,
-    marginTop: 14,
-  },
-  successText: {
-    color: '#15803D',
-    fontSize: 13,
-    fontWeight: '700',
-    lineHeight: 19,
-    marginTop: 14,
-  },
-  submitButton: {
-    alignItems: 'center',
-    backgroundColor: '#2563EB',
-    borderRadius: 8,
-    justifyContent: 'center',
-    marginTop: 20,
-    minHeight: 52,
-  },
-  submitButtonDisabled: {
-    backgroundColor: '#94A3B8',
-  },
-  submitButtonText: {
-    color: '#FFFFFF',
-    fontSize: 15,
-    fontWeight: '900',
-  },
-  footerRow: {
+  footer: {
     alignItems: 'center',
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 6,
     justifyContent: 'center',
-    marginTop: 18,
+    marginTop: spacing.xl,
   },
   footerText: {
-    color: '#64748B',
     fontSize: 14,
-    fontWeight: '700',
   },
   footerLink: {
-    color: '#2563EB',
     fontSize: 14,
-    fontWeight: '900',
+    fontWeight: '700',
   },
 });

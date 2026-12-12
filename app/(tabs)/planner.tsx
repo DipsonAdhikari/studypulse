@@ -1,21 +1,39 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import {
-  ActivityIndicator,
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useCallback, useMemo, useState } from 'react';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
+import { ProgressRing } from '@/components/ui/progress-ring';
+import {
+  Badge,
+  Banner,
+  Button,
+  Card,
+  ChipGroup,
+  EmptyState,
+  IconButton,
+  LoadingState,
+  SectionHeader,
+  SegmentedControl,
+  TextField,
+} from '@/components/ui/primitives';
+import { Screen, ScreenHeader } from '@/components/ui/screen';
+import { Sheet } from '@/components/ui/sheet';
+import { AppColors, radius, spacing } from '@/constants/app-theme';
 import { useAuth } from '@/contexts/auth-context';
 import { usePreferences } from '@/contexts/preferences-context';
+import { LoadOptions, useFocusRefresh } from '@/hooks/use-focus-refresh';
+import { confirmAction } from '@/lib/confirm';
+import {
+  addDays,
+  formatRelativeDate,
+  formatTimeRange,
+  isValidDateKey,
+  normalizeTime,
+  toDateKey,
+  todayKey,
+  trimTime,
+  weekdayLabels,
+} from '@/lib/date';
 import { supabase } from '@/lib/supabase';
 
 type PlannerSection = 'routine' | 'schedule' | 'timetable';
@@ -36,11 +54,6 @@ type RoutineRow = {
   start_time: string | null;
   title: string;
   user_id: string;
-};
-
-type RoutineCompletionRow = {
-  id: string;
-  routine_id: string;
 };
 
 type ScheduleBlockRow = {
@@ -69,16 +82,8 @@ type TimetableEntryRow = {
   user_id: string;
 };
 
-type SubjectOption = {
-  color: string;
-  id: string;
-  name: string;
-};
-
-type TaskOption = {
-  id: string;
-  title: string;
-};
+type SubjectOption = { color: string; id: string; name: string };
+type TaskOption = { id: string; title: string };
 
 type RoutineForm = {
   category: RoutineCategory;
@@ -113,63 +118,53 @@ type TimetableForm = {
   type: TimetableType;
 };
 
-const weekdayOptions = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-const sectionOptions: { icon: keyof typeof MaterialIcons.glyphMap; label: string; value: PlannerSection }[] = [
-  { icon: 'event-note', label: 'Schedule', value: 'schedule' },
-  { icon: 'checklist', label: 'Routine', value: 'routine' },
-  { icon: 'calendar-view-week', label: 'Timetable', value: 'timetable' },
-];
-const repeatOptions: RepeatType[] = ['none', 'daily', 'weekly'];
-const routineCategories: RoutineCategory[] = ['study', 'personal', 'health', 'work', 'exam', 'other'];
-const scheduleCategories: ScheduleCategory[] = ['study', 'task', 'work', 'personal', 'health', 'exam', 'break', 'other'];
-const scheduleStatuses: ScheduleStatus[] = ['planned', 'completed', 'skipped'];
-const timetableTypes: TimetableType[] = ['class', 'lab', 'study', 'work', 'personal', 'other'];
-const routineColumns =
-  'id,user_id,title,description,start_time,end_time,repeat_type,days_of_week,category,is_active';
+const NONE = '__none__';
+const STRIP_DAYS = 14;
+const weekOrder = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const routineColumns = 'id,user_id,title,description,start_time,end_time,repeat_type,days_of_week,category,is_active';
 const scheduleColumns =
   'id,user_id,title,description,scheduled_date,start_time,end_time,category,linked_subject_id,linked_task_id,status';
 const timetableColumns = 'id,user_id,day_of_week,title,start_time,end_time,subject_id,location,type';
 
-const todayKey = toDateKey(new Date());
-
-const emptyRoutineForm: RoutineForm = {
-  category: 'study',
-  days_of_week: [weekdayOptions[new Date().getDay()]],
-  description: '',
-  end_time: '',
-  is_active: true,
-  repeat_type: 'daily',
-  start_time: '',
-  title: '',
+const categoryColors: Record<string, string> = {
+  break: '#CA8A04',
+  class: '#4F46E5',
+  exam: '#EA580C',
+  health: '#16A34A',
+  lab: '#0891B2',
+  other: '#64748B',
+  personal: '#DB2777',
+  study: '#7C3AED',
+  task: '#2563EB',
+  work: '#0D9488',
 };
 
-const emptyScheduleForm: ScheduleForm = {
-  category: 'study',
-  description: '',
-  end_time: '',
-  linked_subject_id: null,
-  linked_task_id: null,
-  scheduled_date: todayKey,
-  start_time: '',
-  status: 'planned',
-  title: '',
+const repeatLabels: Record<RepeatType, string> = {
+  daily: 'Every day',
+  none: 'No repeat',
+  weekly: 'Specific days',
 };
 
-const emptyTimetableForm: TimetableForm = {
-  day_of_week: weekdayOptions[new Date().getDay()],
-  end_time: '',
-  location: '',
-  start_time: '',
-  subject_id: null,
-  title: '',
-  type: 'class',
+const sheetTitles: Record<PlannerSection, string> = {
+  routine: 'routine',
+  schedule: 'block',
+  timetable: 'class',
 };
+
+const toOptions = <T extends string>(values: T[]) =>
+  values.map((value) => ({ dotColor: categoryColors[value], label: capitalize(value), value }));
+
+function todayLabel() {
+  return weekdayLabels[new Date().getDay()];
+}
 
 export default function PlannerScreen() {
   const { session } = useAuth();
   const { colors } = usePreferences();
   const userId = session?.user.id;
   const [activeSection, setActiveSection] = useState<PlannerSection>('schedule');
+  const [selectedDate, setSelectedDate] = useState(todayKey);
+  const [selectedDay, setSelectedDay] = useState(todayLabel);
   const [routines, setRoutines] = useState<RoutineRow[]>([]);
   const [routineCompletions, setRoutineCompletions] = useState<Set<string>>(new Set());
   const [scheduleBlocks, setScheduleBlocks] = useState<ScheduleBlockRow[]>([]);
@@ -181,109 +176,105 @@ export default function PlannerScreen() {
   const [activeItemId, setActiveItemId] = useState<string | null>(null);
   const [screenError, setScreenError] = useState('');
   const [formError, setFormError] = useState('');
-  const [modalSection, setModalSection] = useState<PlannerSection | null>(null);
+  const [sheetSection, setSheetSection] = useState<PlannerSection | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [routineForm, setRoutineForm] = useState<RoutineForm>(emptyRoutineForm);
-  const [scheduleForm, setScheduleForm] = useState<ScheduleForm>(emptyScheduleForm);
-  const [timetableForm, setTimetableForm] = useState<TimetableForm>(emptyTimetableForm);
+  const [scheduleForm, setScheduleForm] = useState<ScheduleForm>(() => emptyScheduleForm(todayKey()));
+  const [timetableForm, setTimetableForm] = useState<TimetableForm>(() => emptyTimetableForm(todayLabel()));
 
-  const todaysRoutines = useMemo(
-    () => routines.filter((routine) => routine.is_active && shouldShowToday(routine)),
-    [routines],
+  const subjectById = useMemo(() => new Map(subjects.map((subject) => [subject.id, subject])), [subjects]);
+  const stripDates = useMemo(
+    () => Array.from({ length: STRIP_DAYS }, (_, index) => toDateKey(addDays(new Date(), index))),
+    [],
   );
-  const todaySchedule = useMemo(
-    () => scheduleBlocks.filter((block) => block.scheduled_date === todayKey),
-    [scheduleBlocks],
-  );
-  const tomorrowSchedule = useMemo(() => {
-    const tomorrow = new Date();
-    tomorrow.setDate(tomorrow.getDate() + 1);
-    return scheduleBlocks.filter((block) => block.scheduled_date === toDateKey(tomorrow));
+  const blocksByDate = useMemo(() => {
+    const map = new Map<string, ScheduleBlockRow[]>();
+    scheduleBlocks.forEach((block) => map.set(block.scheduled_date, [...(map.get(block.scheduled_date) ?? []), block]));
+    return map;
   }, [scheduleBlocks]);
-  const upcomingSchedule = useMemo(
-    () => scheduleBlocks.filter((block) => block.scheduled_date > todayKey).slice(0, 6),
-    [scheduleBlocks],
-  );
+  const selectedBlocks = blocksByDate.get(selectedDate) ?? [];
+  const laterBlocks = scheduleBlocks.filter((block) => block.scheduled_date > stripDates[stripDates.length - 1]).slice(0, 5);
+  const todaysRoutines = routines.filter((routine) => routine.is_active && shouldShowToday(routine));
+  const otherRoutines = routines.filter((routine) => !todaysRoutines.includes(routine));
   const completedRoutineCount = todaysRoutines.filter((routine) => routineCompletions.has(routine.id)).length;
+  const dayEntries = timetableEntries.filter((entry) => entry.day_of_week === selectedDay);
 
-  const loadPlanner = useCallback(async () => {
-    if (!userId) {
+  const loadPlanner = useCallback(
+    async (options?: LoadOptions) => {
+      if (!userId) {
+        setIsLoading(false);
+        setScreenError('Log in to load your planner.');
+        return;
+      }
+
+      if (!options?.silent) {
+        setIsLoading(true);
+      }
+
+      setScreenError('');
+      const today = todayKey();
+
+      const [routinesResult, completionsResult, scheduleResult, timetableResult, subjectsResult, tasksResult] =
+        await Promise.all([
+          supabase.from('routines').select(routineColumns).eq('user_id', userId).order('start_time', { ascending: true }),
+          supabase.from('routine_completions').select('routine_id').eq('user_id', userId).eq('completion_date', today),
+          supabase
+            .from('schedule_blocks')
+            .select(scheduleColumns)
+            .eq('user_id', userId)
+            .gte('scheduled_date', today)
+            .order('scheduled_date', { ascending: true })
+            .order('start_time', { ascending: true }),
+          supabase
+            .from('timetable_entries')
+            .select(timetableColumns)
+            .eq('user_id', userId)
+            .order('start_time', { ascending: true }),
+          supabase.from('subjects').select('id,name,color').eq('user_id', userId).order('name', { ascending: true }),
+          supabase
+            .from('tasks')
+            .select('id,title')
+            .eq('user_id', userId)
+            .neq('status', 'complete')
+            .order('due_date', { ascending: true }),
+        ]);
+
+      const error =
+        routinesResult.error ??
+        completionsResult.error ??
+        scheduleResult.error ??
+        timetableResult.error ??
+        subjectsResult.error ??
+        tasksResult.error;
+
       setIsLoading(false);
-      setScreenError('Log in to load your planner.');
-      return;
-    }
 
-    setIsLoading(true);
-    setScreenError('');
+      if (error) {
+        setScreenError(`${error.message}. If this mentions a missing table or column, run supabase/planner.sql.`);
+        return;
+      }
 
-    const [routinesResult, completionsResult, scheduleResult, timetableResult, subjectsResult, tasksResult] =
-      await Promise.all([
-        supabase
-          .from('routines')
-          .select(routineColumns)
-          .eq('user_id', userId)
-          .order('start_time', { ascending: true }),
-        supabase
-          .from('routine_completions')
-          .select('id,routine_id')
-          .eq('user_id', userId)
-          .eq('completion_date', todayKey),
-        supabase
-          .from('schedule_blocks')
-          .select(scheduleColumns)
-          .eq('user_id', userId)
-          .order('scheduled_date', { ascending: true })
-          .order('start_time', { ascending: true }),
-        supabase
-          .from('timetable_entries')
-          .select(timetableColumns)
-          .eq('user_id', userId)
-          .order('start_time', { ascending: true }),
-        supabase.from('subjects').select('id,name,color').eq('user_id', userId).order('name', { ascending: true }),
-        supabase
-          .from('tasks')
-          .select('id,title')
-          .eq('user_id', userId)
-          .neq('status', 'complete')
-          .order('due_date', { ascending: true }),
-      ]);
+      setRoutines((routinesResult.data ?? []) as RoutineRow[]);
+      setRoutineCompletions(new Set((completionsResult.data ?? []).map((row) => row.routine_id as string)));
+      setScheduleBlocks((scheduleResult.data ?? []) as ScheduleBlockRow[]);
+      setTimetableEntries((timetableResult.data ?? []) as TimetableEntryRow[]);
+      setSubjects((subjectsResult.data ?? []) as SubjectOption[]);
+      setTasks((tasksResult.data ?? []) as TaskOption[]);
+    },
+    [userId],
+  );
 
-    const error =
-      routinesResult.error ??
-      completionsResult.error ??
-      scheduleResult.error ??
-      timetableResult.error ??
-      subjectsResult.error ??
-      tasksResult.error;
+  useFocusRefresh(loadPlanner);
 
-    setIsLoading(false);
-
-    if (error) {
-      setScreenError(`${error.message}. If this mentions a missing table or column, run supabase/planner.sql.`);
-      return;
-    }
-
-    setRoutines((routinesResult.data ?? []) as RoutineRow[]);
-    setRoutineCompletions(
-      new Set(((completionsResult.data ?? []) as RoutineCompletionRow[]).map((completion) => completion.routine_id)),
-    );
-    setScheduleBlocks((scheduleResult.data ?? []) as ScheduleBlockRow[]);
-    setTimetableEntries((timetableResult.data ?? []) as TimetableEntryRow[]);
-    setSubjects((subjectsResult.data ?? []) as SubjectOption[]);
-    setTasks((tasksResult.data ?? []) as TaskOption[]);
-  }, [userId]);
-
-  useEffect(() => {
-    loadPlanner();
-  }, [loadPlanner]);
+  /* ---------- Sheet ---------- */
 
   function openCreate(section: PlannerSection) {
     setEditingId(null);
     setFormError('');
-    setRoutineForm({ ...emptyRoutineForm, days_of_week: [...emptyRoutineForm.days_of_week] });
-    setScheduleForm({ ...emptyScheduleForm, scheduled_date: todayKey });
-    setTimetableForm(emptyTimetableForm);
-    setModalSection(section);
+    setRoutineForm(emptyRoutineForm());
+    setScheduleForm(emptyScheduleForm(selectedDate));
+    setTimetableForm(emptyTimetableForm(selectedDay));
+    setSheetSection(section);
   }
 
   function openEditRoutine(routine: RoutineRow) {
@@ -299,7 +290,7 @@ export default function PlannerScreen() {
       title: routine.title,
     });
     setFormError('');
-    setModalSection('routine');
+    setSheetSection('routine');
   }
 
   function openEditSchedule(block: ScheduleBlockRow) {
@@ -316,7 +307,7 @@ export default function PlannerScreen() {
       title: block.title,
     });
     setFormError('');
-    setModalSection('schedule');
+    setSheetSection('schedule');
   }
 
   function openEditTimetable(entry: TimetableEntryRow) {
@@ -331,124 +322,188 @@ export default function PlannerScreen() {
       type: entry.type,
     });
     setFormError('');
-    setModalSection('timetable');
+    setSheetSection('timetable');
   }
 
-  function closeModal() {
+  function closeSheet() {
     if (isSaving) {
       return;
     }
 
-    setModalSection(null);
+    setSheetSection(null);
     setEditingId(null);
     setFormError('');
   }
 
+  /** Validates optional start/end times. Returns normalized values or an error message. */
+  function parseTimes(start: string, end: string) {
+    const startTime = start.trim() ? normalizeTime(start) : null;
+    const endTime = end.trim() ? normalizeTime(end) : null;
+
+    if ((start.trim() && !startTime) || (end.trim() && !endTime)) {
+      return { error: 'Times must look like 09:00 (24-hour clock).' };
+    }
+
+    if (startTime && endTime && endTime <= startTime) {
+      return { error: 'End time must be after the start time.' };
+    }
+
+    return { endTime, startTime };
+  }
+
   async function saveRoutine() {
-    if (!userId || !routineForm.title.trim()) {
+    if (!userId) {
       return;
     }
 
-    setIsSaving(true);
-    setFormError('');
+    const times = parseTimes(routineForm.start_time, routineForm.end_time);
+
+    if (!routineForm.title.trim()) {
+      setFormError('Give the routine a title.');
+      return;
+    }
+
+    if ('error' in times) {
+      setFormError(times.error ?? '');
+      return;
+    }
+
+    if (routineForm.repeat_type === 'weekly' && routineForm.days_of_week.length === 0) {
+      setFormError('Pick at least one day for a weekly routine.');
+      return;
+    }
 
     const payload = {
       category: routineForm.category,
-      days_of_week: routineForm.days_of_week,
+      days_of_week: routineForm.repeat_type === 'weekly' ? routineForm.days_of_week : [],
       description: routineForm.description.trim() || null,
-      end_time: routineForm.end_time.trim() || null,
+      end_time: times.endTime,
       is_active: routineForm.is_active,
       repeat_type: routineForm.repeat_type,
-      start_time: routineForm.start_time.trim() || null,
+      start_time: times.startTime,
       title: routineForm.title.trim(),
       user_id: userId,
     };
 
-    const request = editingId
-      ? supabase.from('routines').update(payload).eq('id', editingId).eq('user_id', userId)
-      : supabase.from('routines').insert(payload);
-    const { data, error } = await request.select(routineColumns).single();
-
-    setIsSaving(false);
-
-    if (error) {
-      setFormError(error.message);
-      return;
-    }
-
-    const savedRoutine = data as RoutineRow;
-    setRoutines((current) =>
-      editingId ? current.map((routine) => (routine.id === editingId ? savedRoutine : routine)) : [...current, savedRoutine],
+    await persist(
+      editingId
+        ? supabase.from('routines').update(payload).eq('id', editingId).eq('user_id', userId).select(routineColumns).single()
+        : supabase.from('routines').insert(payload).select(routineColumns).single(),
+      (saved: RoutineRow) =>
+        setRoutines((current) =>
+          sortByTime(editingId ? current.map((item) => (item.id === saved.id ? saved : item)) : [...current, saved]),
+        ),
     );
-    closeModal();
   }
 
   async function saveSchedule() {
-    if (!userId || !scheduleForm.title.trim()) {
+    if (!userId) {
       return;
     }
 
-    setIsSaving(true);
-    setFormError('');
+    const times = parseTimes(scheduleForm.start_time, scheduleForm.end_time);
+
+    if (!scheduleForm.title.trim()) {
+      setFormError('Give the block a title.');
+      return;
+    }
+
+    if (!isValidDateKey(scheduleForm.scheduled_date.trim())) {
+      setFormError('Dates must look like 2026-05-02.');
+      return;
+    }
+
+    if ('error' in times) {
+      setFormError(times.error ?? '');
+      return;
+    }
 
     const payload = {
       category: scheduleForm.category,
       description: scheduleForm.description.trim() || null,
-      end_time: scheduleForm.end_time.trim() || null,
+      end_time: times.endTime,
       linked_subject_id: scheduleForm.linked_subject_id,
       linked_task_id: scheduleForm.linked_task_id,
-      scheduled_date: scheduleForm.scheduled_date.trim() || todayKey,
-      start_time: scheduleForm.start_time.trim() || null,
+      scheduled_date: scheduleForm.scheduled_date.trim(),
+      start_time: times.startTime,
       status: scheduleForm.status,
       title: scheduleForm.title.trim(),
       user_id: userId,
     };
 
-    const request = editingId
-      ? supabase.from('schedule_blocks').update(payload).eq('id', editingId).eq('user_id', userId)
-      : supabase.from('schedule_blocks').insert(payload);
-    const { data, error } = await request.select(scheduleColumns).single();
-
-    setIsSaving(false);
-
-    if (error) {
-      setFormError(error.message);
-      return;
-    }
-
-    const savedBlock = data as ScheduleBlockRow;
-    setScheduleBlocks((current) =>
-      sortScheduleBlocks(
-        editingId ? current.map((block) => (block.id === editingId ? savedBlock : block)) : [...current, savedBlock],
-      ),
+    await persist(
+      editingId
+        ? supabase
+            .from('schedule_blocks')
+            .update(payload)
+            .eq('id', editingId)
+            .eq('user_id', userId)
+            .select(scheduleColumns)
+            .single()
+        : supabase.from('schedule_blocks').insert(payload).select(scheduleColumns).single(),
+      (saved: ScheduleBlockRow) => {
+        setScheduleBlocks((current) =>
+          sortSchedule(editingId ? current.map((item) => (item.id === saved.id ? saved : item)) : [...current, saved]),
+        );
+        setSelectedDate(saved.scheduled_date);
+      },
     );
-    closeModal();
   }
 
   async function saveTimetable() {
-    if (!userId || !timetableForm.title.trim()) {
+    if (!userId) {
       return;
     }
 
-    setIsSaving(true);
-    setFormError('');
+    const times = parseTimes(timetableForm.start_time, timetableForm.end_time);
+
+    if (!timetableForm.title.trim()) {
+      setFormError('Give the class a title.');
+      return;
+    }
+
+    if ('error' in times) {
+      setFormError(times.error ?? '');
+      return;
+    }
 
     const payload = {
       day_of_week: timetableForm.day_of_week,
-      end_time: timetableForm.end_time.trim() || null,
+      end_time: times.endTime,
       location: timetableForm.location.trim() || null,
-      start_time: timetableForm.start_time.trim() || null,
+      start_time: times.startTime,
       subject_id: timetableForm.subject_id,
       title: timetableForm.title.trim(),
       type: timetableForm.type,
       user_id: userId,
     };
 
-    const request = editingId
-      ? supabase.from('timetable_entries').update(payload).eq('id', editingId).eq('user_id', userId)
-      : supabase.from('timetable_entries').insert(payload);
-    const { data, error } = await request.select(timetableColumns).single();
+    await persist(
+      editingId
+        ? supabase
+            .from('timetable_entries')
+            .update(payload)
+            .eq('id', editingId)
+            .eq('user_id', userId)
+            .select(timetableColumns)
+            .single()
+        : supabase.from('timetable_entries').insert(payload).select(timetableColumns).single(),
+      (saved: TimetableEntryRow) => {
+        setTimetableEntries((current) =>
+          sortByTime(editingId ? current.map((item) => (item.id === saved.id ? saved : item)) : [...current, saved]),
+        );
+        setSelectedDay(saved.day_of_week);
+      },
+    );
+  }
 
+  async function persist<T>(
+    request: PromiseLike<{ data: unknown; error: { message: string } | null }>,
+    onSaved: (saved: T) => void,
+  ) {
+    setIsSaving(true);
+    setFormError('');
+    const { data, error } = await request;
     setIsSaving(false);
 
     if (error) {
@@ -456,11 +511,9 @@ export default function PlannerScreen() {
       return;
     }
 
-    const savedEntry = data as TimetableEntryRow;
-    setTimetableEntries((current) =>
-      editingId ? current.map((entry) => (entry.id === editingId ? savedEntry : entry)) : [...current, savedEntry],
-    );
-    closeModal();
+    onSaved(data as T);
+    setSheetSection(null);
+    setEditingId(null);
   }
 
   async function deleteItem(section: PlannerSection, itemId: string) {
@@ -468,78 +521,57 @@ export default function PlannerScreen() {
       return;
     }
 
+    const confirmed = await confirmAction({
+      message: 'This cannot be undone.',
+      title: `Delete this ${sheetTitles[section]}?`,
+    });
+
+    if (!confirmed) {
+      return;
+    }
+
     setActiveItemId(itemId);
-    setScreenError('');
-
-    const table =
-      section === 'routine' ? 'routines' : section === 'schedule' ? 'schedule_blocks' : 'timetable_entries';
+    const table = section === 'routine' ? 'routines' : section === 'schedule' ? 'schedule_blocks' : 'timetable_entries';
     const { error } = await supabase.from(table).delete().eq('id', itemId).eq('user_id', userId);
-
     setActiveItemId(null);
 
     if (error) {
-      setScreenError(error.message);
+      setFormError(error.message);
       return;
     }
 
     if (section === 'routine') {
-      setRoutines((current) => current.filter((routine) => routine.id !== itemId));
-      setRoutineCompletions((current) => {
-        const next = new Set(current);
-        next.delete(itemId);
-        return next;
-      });
+      setRoutines((current) => current.filter((item) => item.id !== itemId));
+    } else if (section === 'schedule') {
+      setScheduleBlocks((current) => current.filter((item) => item.id !== itemId));
+    } else {
+      setTimetableEntries((current) => current.filter((item) => item.id !== itemId));
     }
 
-    if (section === 'schedule') {
-      setScheduleBlocks((current) => current.filter((block) => block.id !== itemId));
-    }
-
-    if (section === 'timetable') {
-      setTimetableEntries((current) => current.filter((entry) => entry.id !== itemId));
-    }
-
-    if (editingId === itemId) {
-      closeModal();
-    }
+    setSheetSection(null);
+    setEditingId(null);
   }
+
+  /* ---------- Quick actions ---------- */
 
   async function toggleRoutineComplete(routineId: string) {
     if (!userId) {
       return;
     }
 
+    const today = todayKey();
+    const isDone = routineCompletions.has(routineId);
     setActiveItemId(routineId);
     setScreenError('');
 
-    if (routineCompletions.has(routineId)) {
-      const { error } = await supabase
-        .from('routine_completions')
-        .delete()
-        .eq('routine_id', routineId)
-        .eq('user_id', userId)
-        .eq('completion_date', todayKey);
-
-      setActiveItemId(null);
-
-      if (error) {
-        setScreenError(error.message);
-        return;
-      }
-
-      setRoutineCompletions((current) => {
-        const next = new Set(current);
-        next.delete(routineId);
-        return next;
-      });
-      return;
-    }
-
-    const { error } = await supabase.from('routine_completions').insert({
-      completion_date: todayKey,
-      routine_id: routineId,
-      user_id: userId,
-    });
+    const { error } = isDone
+      ? await supabase
+          .from('routine_completions')
+          .delete()
+          .eq('routine_id', routineId)
+          .eq('user_id', userId)
+          .eq('completion_date', today)
+      : await supabase.from('routine_completions').insert({ completion_date: today, routine_id: routineId, user_id: userId });
 
     setActiveItemId(null);
 
@@ -548,7 +580,17 @@ export default function PlannerScreen() {
       return;
     }
 
-    setRoutineCompletions((current) => new Set(current).add(routineId));
+    setRoutineCompletions((current) => {
+      const next = new Set(current);
+
+      if (isDone) {
+        next.delete(routineId);
+      } else {
+        next.add(routineId);
+      }
+
+      return next;
+    });
   }
 
   async function updateScheduleStatus(block: ScheduleBlockRow, status: ScheduleStatus) {
@@ -558,15 +600,7 @@ export default function PlannerScreen() {
 
     setActiveItemId(block.id);
     setScreenError('');
-
-    const { data, error } = await supabase
-      .from('schedule_blocks')
-      .update({ status })
-      .eq('id', block.id)
-      .eq('user_id', userId)
-      .select(scheduleColumns)
-      .single();
-
+    const { error } = await supabase.from('schedule_blocks').update({ status }).eq('id', block.id).eq('user_id', userId);
     setActiveItemId(null);
 
     if (error) {
@@ -574,939 +608,880 @@ export default function PlannerScreen() {
       return;
     }
 
-    setScheduleBlocks((current) =>
-      current.map((item) => (item.id === block.id ? (data as ScheduleBlockRow) : item)),
-    );
+    setScheduleBlocks((current) => current.map((item) => (item.id === block.id ? { ...item, status } : item)));
   }
 
-  function toggleWeekday(day: string) {
-    setRoutineForm((current) => ({
-      ...current,
-      days_of_week: current.days_of_week.includes(day)
-        ? current.days_of_week.filter((item) => item !== day)
-        : [...current.days_of_week, day],
-    }));
-  }
+  /* ---------- Render ---------- */
 
-  function renderActiveSection() {
-    if (isLoading) {
-      return (
-        <View style={[styles.card, styles.loadingCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
-          <ActivityIndicator color={colors.primary} />
-          <Text style={[styles.loadingText, { color: colors.muted }]}>Loading planner...</Text>
-        </View>
-      );
-    }
-
-    if (activeSection === 'routine') {
-      return (
-        <>
-          <SummaryCard
-            icon="checklist"
-            label="Routine complete today"
-            value={`${completedRoutineCount}/${todaysRoutines.length}`}
-          />
-          {todaysRoutines.length === 0 ? (
-            <EmptyState
-              icon="event-available"
-              title="No routine for today"
-              text="Add a daily or weekly item to build a steady student rhythm."
-            />
-          ) : (
-            todaysRoutines.map((routine) => (
-              <View key={routine.id} style={[styles.itemCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
-                <Pressable
-                  disabled={activeItemId === routine.id}
-                  onPress={() => toggleRoutineComplete(routine.id)}
-                  style={[
-                    styles.checkButton,
-                    {
-                      backgroundColor: routineCompletions.has(routine.id) ? colors.accent : 'transparent',
-                      borderColor: routineCompletions.has(routine.id) ? colors.accent : colors.border,
-                    },
-                  ]}>
-                  {activeItemId === routine.id ? (
-                    <ActivityIndicator color={colors.primary} size="small" />
-                  ) : routineCompletions.has(routine.id) ? (
-                    <MaterialIcons name="check" size={17} color="#FFFFFF" />
-                  ) : null}
-                </Pressable>
-                <Pressable onPress={() => openEditRoutine(routine)} style={styles.itemCopy}>
-                  <Text style={[styles.itemTitle, { color: colors.text }]}>{routine.title}</Text>
-                  <Text style={[styles.itemMeta, { color: colors.muted }]}>
-                    {formatTimeRange(routine.start_time, routine.end_time)} · {routine.category}
-                  </Text>
-                  {routine.description ? <Text style={[styles.itemText, { color: colors.muted }]}>{routine.description}</Text> : null}
-                </Pressable>
-                <Pressable onPress={() => deleteItem('routine', routine.id)} style={styles.iconOnly}>
-                  <MaterialIcons name="delete-outline" size={21} color={colors.danger} />
-                </Pressable>
-              </View>
-            ))
-          )}
-        </>
-      );
-    }
-
-    if (activeSection === 'timetable') {
-      return (
-        <>
-          {timetableEntries.length === 0 ? (
-            <EmptyState
-              icon="calendar-view-week"
-              title="No timetable entries"
-              text="Add classes, labs, study blocks, or regular weekly commitments."
-            />
-          ) : (
-            weekdayOptions.map((day) => {
-              const entries = timetableEntries.filter((entry) => entry.day_of_week === day);
-
-              return (
-                <View key={day} style={styles.dayGroup}>
-                  <Text style={[styles.dayTitle, { color: colors.text }]}>{day}</Text>
-                  {entries.length === 0 ? (
-                    <Text style={[styles.dayEmpty, { color: colors.muted }]}>No entries</Text>
-                  ) : (
-                    entries.map((entry) => (
-                      <View
-                        key={entry.id}
-                        style={[styles.itemCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
-                        <View style={[styles.typeBadge, { backgroundColor: colors.primarySoft }]}>
-                          <MaterialIcons name="school" size={18} color={colors.primary} />
-                        </View>
-                        <Pressable onPress={() => openEditTimetable(entry)} style={styles.itemCopy}>
-                          <Text style={[styles.itemTitle, { color: colors.text }]}>{entry.title}</Text>
-                          <Text style={[styles.itemMeta, { color: colors.muted }]}>
-                            {formatTimeRange(entry.start_time, entry.end_time)} · {entry.type}
-                            {entry.location ? ` · ${entry.location}` : ''}
-                          </Text>
-                        </Pressable>
-                        <Pressable onPress={() => deleteItem('timetable', entry.id)} style={styles.iconOnly}>
-                          <MaterialIcons name="delete-outline" size={21} color={colors.danger} />
-                        </Pressable>
-                      </View>
-                    ))
-                  )}
-                </View>
-              );
-            })
-          )}
-        </>
-      );
-    }
-
+  function renderSchedule() {
     return (
       <>
-        <ScheduleGroup
-          blocks={todaySchedule}
-          emptyText="No blocks planned for today."
-          onDelete={(id) => deleteItem('schedule', id)}
-          onEdit={openEditSchedule}
-          onStatus={updateScheduleStatus}
-          title="Today"
+        <ScrollView
+          contentContainerStyle={styles.strip}
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          style={styles.stripScroll}>
+          {stripDates.map((dateKey, index) => {
+            const date = addDays(new Date(), index);
+            const active = dateKey === selectedDate;
+            const hasBlocks = (blocksByDate.get(dateKey) ?? []).length > 0;
+
+            return (
+              <Pressable
+                key={dateKey}
+                accessibilityLabel={formatRelativeDate(dateKey)}
+                accessibilityRole="button"
+                accessibilityState={{ selected: active }}
+                onPress={() => setSelectedDate(dateKey)}
+                style={[
+                  styles.dayPill,
+                  { backgroundColor: active ? colors.primary : colors.card, borderColor: colors.border },
+                ]}>
+                <Text style={[styles.dayPillWeekday, { color: active ? colors.heroMuted : colors.muted }]}>
+                  {index === 0 ? 'Today' : weekdayLabels[date.getDay()]}
+                </Text>
+                <Text style={[styles.dayPillDate, { color: active ? colors.onPrimary : colors.text }]}>
+                  {date.getDate()}
+                </Text>
+                <View
+                  style={[
+                    styles.dayPillDot,
+                    { backgroundColor: hasBlocks ? (active ? colors.onPrimary : colors.primary) : 'transparent' },
+                  ]}
+                />
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+
+        <SectionHeader
+          actionLabel="Add block"
+          onAction={() => openCreate('schedule')}
+          title={formatRelativeDate(selectedDate)}
         />
-        <ScheduleGroup
-          blocks={tomorrowSchedule}
-          emptyText="Tomorrow is open."
-          onDelete={(id) => deleteItem('schedule', id)}
-          onEdit={openEditSchedule}
-          onStatus={updateScheduleStatus}
-          title="Tomorrow"
-        />
-        <ScheduleGroup
-          blocks={upcomingSchedule}
-          emptyText="No upcoming blocks yet."
-          onDelete={(id) => deleteItem('schedule', id)}
-          onEdit={openEditSchedule}
-          onStatus={updateScheduleStatus}
-          title="Upcoming"
-        />
+        {selectedBlocks.length === 0 ? (
+          <EmptyState
+            actionLabel="Plan a block"
+            icon="event-available"
+            onAction={() => openCreate('schedule')}
+            text="Time-box study sessions, classes or breaks for this day."
+            title="Nothing planned"
+          />
+        ) : (
+          <View style={styles.list}>
+            {selectedBlocks.map((block) => (
+              <ScheduleCard
+                key={block.id}
+                block={block}
+                busy={activeItemId === block.id}
+                colors={colors}
+                onEdit={() => openEditSchedule(block)}
+                onStatus={(status) => updateScheduleStatus(block, status)}
+                subjectName={block.linked_subject_id ? subjectById.get(block.linked_subject_id)?.name : undefined}
+              />
+            ))}
+          </View>
+        )}
+
+        {laterBlocks.length ? (
+          <>
+            <SectionHeader title="Later" />
+            <View style={styles.list}>
+              {laterBlocks.map((block) => (
+                <ScheduleCard
+                  key={block.id}
+                  block={block}
+                  busy={activeItemId === block.id}
+                  colors={colors}
+                  onEdit={() => openEditSchedule(block)}
+                  onStatus={(status) => updateScheduleStatus(block, status)}
+                  showDate
+                  subjectName={block.linked_subject_id ? subjectById.get(block.linked_subject_id)?.name : undefined}
+                />
+              ))}
+            </View>
+          </>
+        ) : null}
       </>
     );
   }
 
+  function renderRoutine() {
+    const progress = todaysRoutines.length ? completedRoutineCount / todaysRoutines.length : 0;
+
+    return (
+      <>
+        <Card style={styles.routineSummary}>
+          <ProgressRing color={colors.accent} progress={progress} size={64} strokeWidth={7} trackColor={colors.elevated}>
+            <Text style={[styles.routineSummaryValue, { color: colors.text }]}>{Math.round(progress * 100)}%</Text>
+          </ProgressRing>
+          <View style={styles.flex}>
+            <Text style={[styles.routineSummaryTitle, { color: colors.text }]}>
+              {completedRoutineCount} of {todaysRoutines.length} done today
+            </Text>
+            <Text style={[styles.routineSummaryText, { color: colors.muted }]}>
+              {todaysRoutines.length && completedRoutineCount === todaysRoutines.length
+                ? 'Routine complete. Great consistency!'
+                : 'Tick items off as you go.'}
+            </Text>
+          </View>
+        </Card>
+
+        <SectionHeader actionLabel="Add routine" onAction={() => openCreate('routine')} title="Today" />
+        {todaysRoutines.length === 0 ? (
+          <EmptyState
+            actionLabel="Add routine"
+            icon="checklist"
+            onAction={() => openCreate('routine')}
+            text="Build a steady rhythm with daily or weekly habits."
+            title="No routine for today"
+          />
+        ) : (
+          <View style={styles.list}>
+            {todaysRoutines.map((routine) => {
+              const done = routineCompletions.has(routine.id);
+
+              return (
+                <Card key={routine.id} onPress={() => openEditRoutine(routine)} style={styles.itemCard}>
+                  <Pressable
+                    accessibilityLabel={done ? 'Mark as not done' : 'Mark as done'}
+                    accessibilityRole="checkbox"
+                    accessibilityState={{ checked: done }}
+                    disabled={activeItemId === routine.id}
+                    hitSlop={8}
+                    onPress={() => toggleRoutineComplete(routine.id)}
+                    style={[
+                      styles.check,
+                      { borderColor: done ? colors.accent : colors.subtle },
+                      done && { backgroundColor: colors.accent },
+                    ]}>
+                    {activeItemId === routine.id ? (
+                      <ActivityIndicator color={colors.primary} size="small" />
+                    ) : done ? (
+                      <MaterialIcons color={colors.onPrimary} name="check" size={16} />
+                    ) : null}
+                  </Pressable>
+                  <View style={styles.flex}>
+                    <Text
+                      style={[
+                        styles.itemTitle,
+                        { color: done ? colors.muted : colors.text },
+                        done && styles.strikethrough,
+                      ]}>
+                      {routine.title}
+                    </Text>
+                    <Text style={[styles.itemMeta, { color: colors.muted }]}>
+                      {formatTimeRange(routine.start_time, routine.end_time)} · {capitalize(routine.category)}
+                    </Text>
+                    {routine.description ? (
+                      <Text style={[styles.itemText, { color: colors.muted }]}>{routine.description}</Text>
+                    ) : null}
+                  </View>
+                </Card>
+              );
+            })}
+          </View>
+        )}
+
+        {otherRoutines.length ? (
+          <>
+            <SectionHeader title="Other routines" />
+            <View style={styles.list}>
+              {otherRoutines.map((routine) => (
+                <Card key={routine.id} onPress={() => openEditRoutine(routine)} style={styles.itemCard}>
+                  <View style={[styles.categoryBar, { backgroundColor: categoryColors[routine.category] }]} />
+                  <View style={styles.flex}>
+                    <Text style={[styles.itemTitle, { color: colors.text }]}>{routine.title}</Text>
+                    <Text style={[styles.itemMeta, { color: colors.muted }]}>
+                      {routine.repeat_type === 'weekly'
+                        ? sortDays(routine.days_of_week ?? []).join(', ') || 'No days'
+                        : repeatLabels[routine.repeat_type]}{' '}
+                      · {formatTimeRange(routine.start_time, routine.end_time)}
+                    </Text>
+                  </View>
+                  {!routine.is_active ? <Badge color={colors.muted} label="Paused" /> : null}
+                </Card>
+              ))}
+            </View>
+          </>
+        ) : null}
+      </>
+    );
+  }
+
+  function renderTimetable() {
+    return (
+      <>
+        <View style={styles.dayChips}>
+          <ChipGroup
+            onSelect={setSelectedDay}
+            options={weekOrder.map((day) => {
+              const count = timetableEntries.filter((entry) => entry.day_of_week === day).length;
+              return { label: count ? `${day} · ${count}` : day, value: day };
+            })}
+            scrollable
+            selected={selectedDay}
+          />
+        </View>
+
+        <SectionHeader
+          actionLabel="Add class"
+          onAction={() => openCreate('timetable')}
+          title={selectedDay === todayLabel() ? `${selectedDay} (today)` : selectedDay}
+        />
+        {dayEntries.length === 0 ? (
+          <EmptyState
+            actionLabel="Add class"
+            icon="calendar-view-week"
+            onAction={() => openCreate('timetable')}
+            text="Add classes, labs or regular weekly commitments."
+            title={`Nothing on ${selectedDay}`}
+          />
+        ) : (
+          <View style={styles.list}>
+            {dayEntries.map((entry) => {
+              const subject = entry.subject_id ? subjectById.get(entry.subject_id) : undefined;
+
+              return (
+                <Card key={entry.id} onPress={() => openEditTimetable(entry)} style={styles.itemCard}>
+                  <TimeColumn colors={colors} end={entry.end_time} start={entry.start_time} />
+                  <View
+                    style={[styles.categoryBar, { backgroundColor: subject?.color ?? categoryColors[entry.type] }]}
+                  />
+                  <View style={styles.flex}>
+                    <Text style={[styles.itemTitle, { color: colors.text }]}>{entry.title}</Text>
+                    <Text style={[styles.itemMeta, { color: colors.muted }]}>
+                      {[capitalize(entry.type), entry.location, subject?.name].filter(Boolean).join(' · ')}
+                    </Text>
+                  </View>
+                </Card>
+              );
+            })}
+          </View>
+        )}
+      </>
+    );
+  }
+
+  const sheetTitle = sheetSection ? `${editingId ? 'Edit' : 'New'} ${sheetTitles[sheetSection]}` : '';
+
   return (
-    <SafeAreaView style={[styles.safeArea, { backgroundColor: colors.background }]}>
-      <ScrollView contentContainerStyle={styles.container} showsVerticalScrollIndicator={false}>
-        <View style={styles.header}>
-          <View>
-            <Text style={[styles.eyebrow, { color: colors.primary }]}>Planner</Text>
-            <Text style={[styles.title, { color: colors.text }]}>Plan the day, then work the plan.</Text>
-          </View>
-          <Pressable onPress={() => openCreate(activeSection)} style={[styles.addButton, { backgroundColor: colors.primary }]}>
-            <MaterialIcons name="add" size={24} color="#FFFFFF" />
-          </Pressable>
-        </View>
+    <Screen onRefresh={() => loadPlanner({ silent: true })}>
+      <ScreenHeader
+        right={
+          <IconButton
+            accessibilityLabel={`Add ${sheetTitles[activeSection]}`}
+            icon="add"
+            onPress={() => openCreate(activeSection)}
+            tone="primary"
+          />
+        }
+        subtitle="Plan the day, then work the plan."
+        title="Planner"
+      />
 
-        <View style={[styles.segmented, { backgroundColor: colors.elevated, borderColor: colors.border }]}>
-          {sectionOptions.map((section) => {
-            const active = activeSection === section.value;
+      <SegmentedControl
+        onChange={setActiveSection}
+        options={[
+          { icon: 'event-note', label: 'Schedule', value: 'schedule' },
+          { icon: 'checklist', label: 'Routine', value: 'routine' },
+          { icon: 'calendar-view-week', label: 'Timetable', value: 'timetable' },
+        ]}
+        value={activeSection}
+      />
 
-            return (
-              <Pressable
-                key={section.value}
-                onPress={() => setActiveSection(section.value)}
-                style={[styles.segment, { backgroundColor: active ? colors.card : 'transparent' }]}>
-                <MaterialIcons name={section.icon} size={18} color={active ? colors.primary : colors.muted} />
-                <Text style={[styles.segmentText, { color: active ? colors.text : colors.muted }]}>{section.label}</Text>
-              </Pressable>
-            );
-          })}
-        </View>
+      <View style={styles.body}>
+        {screenError ? <Banner actionLabel="Retry" message={screenError} onAction={() => loadPlanner()} /> : null}
 
-        {screenError ? (
-          <View style={[styles.feedbackCard, { backgroundColor: colors.dangerSoft, borderColor: colors.danger }]}>
-            <MaterialIcons name="error-outline" size={20} color={colors.danger} />
-            <Text style={[styles.feedbackText, { color: colors.danger }]}>{screenError}</Text>
-            <Pressable onPress={loadPlanner}>
-              <Text style={[styles.retryText, { color: colors.danger }]}>Retry</Text>
+        {isLoading ? (
+          <LoadingState text="Loading planner…" />
+        ) : activeSection === 'schedule' ? (
+          renderSchedule()
+        ) : activeSection === 'routine' ? (
+          renderRoutine()
+        ) : (
+          renderTimetable()
+        )}
+      </View>
+
+      <Sheet
+        footer={
+          <>
+            {editingId && sheetSection ? (
+              <Button
+                icon="delete-outline"
+                label="Delete"
+                loading={activeItemId === editingId}
+                onPress={() => deleteItem(sheetSection, editingId)}
+                variant="danger"
+              />
+            ) : null}
+            <Button
+              label="Save"
+              loading={isSaving}
+              onPress={() => {
+                if (sheetSection === 'routine') {
+                  saveRoutine();
+                } else if (sheetSection === 'schedule') {
+                  saveSchedule();
+                } else if (sheetSection === 'timetable') {
+                  saveTimetable();
+                }
+              }}
+              style={styles.flex}
+            />
+          </>
+        }
+        onClose={closeSheet}
+        title={sheetTitle}
+        visible={sheetSection !== null}>
+        {formError ? <Banner message={formError} /> : null}
+
+        {sheetSection === 'routine' ? (
+          <>
+            <TextField
+              label="Title"
+              onChangeText={(title) => setRoutineForm((current) => ({ ...current, title }))}
+              placeholder="Morning revision"
+              value={routineForm.title}
+            />
+            <TimeFields
+              end={routineForm.end_time}
+              onEnd={(end_time) => setRoutineForm((current) => ({ ...current, end_time }))}
+              onStart={(start_time) => setRoutineForm((current) => ({ ...current, start_time }))}
+              start={routineForm.start_time}
+            />
+            <ChipGroup
+              label="Repeat"
+              onSelect={(repeat_type) => setRoutineForm((current) => ({ ...current, repeat_type }))}
+              options={(['daily', 'weekly', 'none'] as RepeatType[]).map((value) => ({
+                label: repeatLabels[value],
+                value,
+              }))}
+              selected={routineForm.repeat_type}
+            />
+            {routineForm.repeat_type === 'weekly' ? (
+              <ChipGroup
+                label="Days"
+                onSelect={(day) =>
+                  setRoutineForm((current) => ({
+                    ...current,
+                    days_of_week: current.days_of_week.includes(day)
+                      ? current.days_of_week.filter((item) => item !== day)
+                      : [...current.days_of_week, day],
+                  }))
+                }
+                options={weekOrder.map((day) => ({ label: day, value: day }))}
+                selected={routineForm.days_of_week}
+              />
+            ) : null}
+            <ChipGroup
+              label="Category"
+              onSelect={(category) => setRoutineForm((current) => ({ ...current, category }))}
+              options={toOptions<RoutineCategory>(['study', 'personal', 'health', 'work', 'exam', 'other'])}
+              selected={routineForm.category}
+            />
+            <TextField
+              label="Notes"
+              multiline
+              onChangeText={(description) => setRoutineForm((current) => ({ ...current, description }))}
+              placeholder="Optional"
+              value={routineForm.description}
+            />
+            <Pressable
+              accessibilityRole="switch"
+              accessibilityState={{ checked: routineForm.is_active }}
+              onPress={() => setRoutineForm((current) => ({ ...current, is_active: !current.is_active }))}
+              style={[styles.toggleRow, { backgroundColor: colors.elevated }]}>
+              <View style={styles.flex}>
+                <Text style={[styles.toggleTitle, { color: colors.text }]}>Active</Text>
+                <Text style={[styles.toggleText, { color: colors.muted }]}>Paused routines are hidden from today.</Text>
+              </View>
+              <MaterialIcons
+                color={routineForm.is_active ? colors.accent : colors.subtle}
+                name={routineForm.is_active ? 'toggle-on' : 'toggle-off'}
+                size={40}
+              />
             </Pressable>
-          </View>
+          </>
         ) : null}
 
-        {renderActiveSection()}
-      </ScrollView>
+        {sheetSection === 'schedule' ? (
+          <>
+            <TextField
+              label="Title"
+              onChangeText={(title) => setScheduleForm((current) => ({ ...current, title }))}
+              placeholder="Revise chapter 4"
+              value={scheduleForm.title}
+            />
+            <TextField
+              autoCapitalize="none"
+              error={
+                scheduleForm.scheduled_date && !isValidDateKey(scheduleForm.scheduled_date)
+                  ? 'Use the format YYYY-MM-DD.'
+                  : undefined
+              }
+              label="Date"
+              onChangeText={(scheduled_date) => setScheduleForm((current) => ({ ...current, scheduled_date }))}
+              placeholder="YYYY-MM-DD"
+              value={scheduleForm.scheduled_date}
+            />
+            <ChipGroup
+              onSelect={(scheduled_date) => setScheduleForm((current) => ({ ...current, scheduled_date }))}
+              options={[0, 1, 2, 7].map((offset) => {
+                const key = toDateKey(addDays(new Date(), offset));
+                return { label: offset === 7 ? 'Next week' : formatRelativeDate(key), value: key };
+              })}
+              selected={scheduleForm.scheduled_date}
+            />
+            <TimeFields
+              end={scheduleForm.end_time}
+              onEnd={(end_time) => setScheduleForm((current) => ({ ...current, end_time }))}
+              onStart={(start_time) => setScheduleForm((current) => ({ ...current, start_time }))}
+              start={scheduleForm.start_time}
+            />
+            <ChipGroup
+              label="Category"
+              onSelect={(category) => setScheduleForm((current) => ({ ...current, category }))}
+              options={toOptions<ScheduleCategory>(['study', 'task', 'exam', 'work', 'personal', 'health', 'break', 'other'])}
+              selected={scheduleForm.category}
+            />
+            {editingId ? (
+              <ChipGroup
+                label="Status"
+                onSelect={(status) => setScheduleForm((current) => ({ ...current, status }))}
+                options={toOptions<ScheduleStatus>(['planned', 'completed', 'skipped'])}
+                selected={scheduleForm.status}
+              />
+            ) : null}
+            <ChipGroup
+              label="Subject"
+              onSelect={(value) =>
+                setScheduleForm((current) => ({ ...current, linked_subject_id: value === NONE ? null : value }))
+              }
+              options={[
+                { label: 'None', value: NONE },
+                ...subjects.map((subject) => ({ dotColor: subject.color, label: subject.name, value: subject.id })),
+              ]}
+              scrollable
+              selected={scheduleForm.linked_subject_id ?? NONE}
+            />
+            <ChipGroup
+              label="Task"
+              onSelect={(value) =>
+                setScheduleForm((current) => ({ ...current, linked_task_id: value === NONE ? null : value }))
+              }
+              options={[{ label: 'None', value: NONE }, ...tasks.map((task) => ({ label: task.title, value: task.id }))]}
+              scrollable
+              selected={scheduleForm.linked_task_id ?? NONE}
+            />
+            <TextField
+              label="Notes"
+              multiline
+              onChangeText={(description) => setScheduleForm((current) => ({ ...current, description }))}
+              placeholder="Optional"
+              value={scheduleForm.description}
+            />
+          </>
+        ) : null}
 
-      <Modal animationType="slide" transparent visible={modalSection !== null} onRequestClose={closeModal}>
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-          style={styles.modalOverlay}>
-          <View style={[styles.modalCard, { backgroundColor: colors.card }]}>
-            <View style={styles.modalHeader}>
-              <View>
-                <Text style={[styles.modalTitle, { color: colors.text }]}>
-                  {editingId ? 'Edit' : 'Add'} {modalSection}
-                </Text>
-                <Text style={[styles.modalSubtitle, { color: colors.muted }]}>Keep it simple and actionable.</Text>
-              </View>
-              <Pressable onPress={closeModal} style={[styles.closeButton, { backgroundColor: colors.elevated }]}>
-                <MaterialIcons name="close" size={22} color={colors.muted} />
-              </Pressable>
-            </View>
-
-            <ScrollView showsVerticalScrollIndicator={false}>
-              {modalSection === 'routine' ? (
-                <>
-                  <InputField label="Title" onChangeText={(title) => setRoutineForm((current) => ({ ...current, title }))} value={routineForm.title} />
-                  <InputField
-                    label="Description"
-                    onChangeText={(description) => setRoutineForm((current) => ({ ...current, description }))}
-                    value={routineForm.description}
-                  />
-                  <View style={styles.twoColumn}>
-                    <InputField label="Start" onChangeText={(start_time) => setRoutineForm((current) => ({ ...current, start_time }))} placeholder="07:00" value={routineForm.start_time} />
-                    <InputField label="End" onChangeText={(end_time) => setRoutineForm((current) => ({ ...current, end_time }))} placeholder="08:00" value={routineForm.end_time} />
-                  </View>
-                  <ChipGroup
-                    label="Repeat"
-                    options={repeatOptions}
-                    selected={routineForm.repeat_type}
-                    onSelect={(repeat_type) => setRoutineForm((current) => ({ ...current, repeat_type }))}
-                  />
-                  <Text style={[styles.inputLabel, { color: colors.muted }]}>Days</Text>
-                  <View style={styles.chipRow}>
-                    {weekdayOptions.map((day) => (
-                      <Chip key={day} active={routineForm.days_of_week.includes(day)} label={day} onPress={() => toggleWeekday(day)} />
-                    ))}
-                  </View>
-                  <ChipGroup
-                    label="Category"
-                    options={routineCategories}
-                    selected={routineForm.category}
-                    onSelect={(category) => setRoutineForm((current) => ({ ...current, category }))}
-                  />
-                  <Pressable
-                    onPress={() => setRoutineForm((current) => ({ ...current, is_active: !current.is_active }))}
-                    style={[styles.toggleRow, { backgroundColor: colors.elevated }]}>
-                    <Text style={[styles.toggleText, { color: colors.text }]}>Active routine</Text>
-                    <MaterialIcons
-                      name={routineForm.is_active ? 'toggle-on' : 'toggle-off'}
-                      size={34}
-                      color={routineForm.is_active ? colors.accent : colors.muted}
-                    />
-                  </Pressable>
-                </>
-              ) : null}
-
-              {modalSection === 'schedule' ? (
-                <>
-                  <InputField label="Title" onChangeText={(title) => setScheduleForm((current) => ({ ...current, title }))} value={scheduleForm.title} />
-                  <InputField
-                    label="Description"
-                    onChangeText={(description) => setScheduleForm((current) => ({ ...current, description }))}
-                    value={scheduleForm.description}
-                  />
-                  <InputField
-                    label="Date"
-                    onChangeText={(scheduled_date) => setScheduleForm((current) => ({ ...current, scheduled_date }))}
-                    placeholder="2026-05-02"
-                    value={scheduleForm.scheduled_date}
-                  />
-                  <View style={styles.twoColumn}>
-                    <InputField label="Start" onChangeText={(start_time) => setScheduleForm((current) => ({ ...current, start_time }))} placeholder="09:00" value={scheduleForm.start_time} />
-                    <InputField label="End" onChangeText={(end_time) => setScheduleForm((current) => ({ ...current, end_time }))} placeholder="10:30" value={scheduleForm.end_time} />
-                  </View>
-                  <ChipGroup
-                    label="Category"
-                    options={scheduleCategories}
-                    selected={scheduleForm.category}
-                    onSelect={(category) => setScheduleForm((current) => ({ ...current, category }))}
-                  />
-                  <ChipGroup
-                    label="Status"
-                    options={scheduleStatuses}
-                    selected={scheduleForm.status}
-                    onSelect={(status) => setScheduleForm((current) => ({ ...current, status }))}
-                  />
-                  <OptionPicker
-                    label="Linked subject"
-                    options={subjects.map((subject) => ({ id: subject.id, label: subject.name }))}
-                    selectedId={scheduleForm.linked_subject_id}
-                    onSelect={(linked_subject_id) => setScheduleForm((current) => ({ ...current, linked_subject_id }))}
-                  />
-                  <OptionPicker
-                    label="Linked task"
-                    options={tasks.map((task) => ({ id: task.id, label: task.title }))}
-                    selectedId={scheduleForm.linked_task_id}
-                    onSelect={(linked_task_id) => setScheduleForm((current) => ({ ...current, linked_task_id }))}
-                  />
-                </>
-              ) : null}
-
-              {modalSection === 'timetable' ? (
-                <>
-                  <InputField label="Title" onChangeText={(title) => setTimetableForm((current) => ({ ...current, title }))} value={timetableForm.title} />
-                  <ChipGroup
-                    label="Day"
-                    options={weekdayOptions}
-                    selected={timetableForm.day_of_week}
-                    onSelect={(day_of_week) => setTimetableForm((current) => ({ ...current, day_of_week }))}
-                  />
-                  <View style={styles.twoColumn}>
-                    <InputField label="Start" onChangeText={(start_time) => setTimetableForm((current) => ({ ...current, start_time }))} placeholder="08:00" value={timetableForm.start_time} />
-                    <InputField label="End" onChangeText={(end_time) => setTimetableForm((current) => ({ ...current, end_time }))} placeholder="09:30" value={timetableForm.end_time} />
-                  </View>
-                  <InputField
-                    label="Location"
-                    onChangeText={(location) => setTimetableForm((current) => ({ ...current, location }))}
-                    placeholder="Room 204"
-                    value={timetableForm.location}
-                  />
-                  <ChipGroup
-                    label="Type"
-                    options={timetableTypes}
-                    selected={timetableForm.type}
-                    onSelect={(type) => setTimetableForm((current) => ({ ...current, type }))}
-                  />
-                  <OptionPicker
-                    label="Subject"
-                    options={subjects.map((subject) => ({ id: subject.id, label: subject.name }))}
-                    selectedId={timetableForm.subject_id}
-                    onSelect={(subject_id) => setTimetableForm((current) => ({ ...current, subject_id }))}
-                  />
-                </>
-              ) : null}
-
-              {formError ? <Text style={[styles.formError, { color: colors.danger }]}>{formError}</Text> : null}
-
-              <View style={styles.modalActions}>
-                {editingId && modalSection ? (
-                  <Pressable
-                    onPress={() => deleteItem(modalSection, editingId)}
-                    style={[styles.deleteButton, { backgroundColor: colors.dangerSoft }]}>
-                    <Text style={[styles.deleteButtonText, { color: colors.danger }]}>Delete</Text>
-                  </Pressable>
-                ) : null}
-                <Pressable
-                  disabled={isSaving}
-                  onPress={() => {
-                    if (modalSection === 'routine') {
-                      saveRoutine();
-                    } else if (modalSection === 'schedule') {
-                      saveSchedule();
-                    } else if (modalSection === 'timetable') {
-                      saveTimetable();
-                    }
-                  }}
-                  style={[styles.saveButton, { backgroundColor: isSaving ? colors.muted : colors.primary }]}>
-                  {isSaving ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.saveButtonText}>Save</Text>}
-                </Pressable>
-              </View>
-            </ScrollView>
-          </View>
-        </KeyboardAvoidingView>
-      </Modal>
-    </SafeAreaView>
+        {sheetSection === 'timetable' ? (
+          <>
+            <TextField
+              label="Title"
+              onChangeText={(title) => setTimetableForm((current) => ({ ...current, title }))}
+              placeholder="Physics lecture"
+              value={timetableForm.title}
+            />
+            <ChipGroup
+              label="Day"
+              onSelect={(day_of_week) => setTimetableForm((current) => ({ ...current, day_of_week }))}
+              options={weekOrder.map((day) => ({ label: day, value: day }))}
+              selected={timetableForm.day_of_week}
+            />
+            <TimeFields
+              end={timetableForm.end_time}
+              onEnd={(end_time) => setTimetableForm((current) => ({ ...current, end_time }))}
+              onStart={(start_time) => setTimetableForm((current) => ({ ...current, start_time }))}
+              start={timetableForm.start_time}
+            />
+            <TextField
+              label="Location"
+              onChangeText={(location) => setTimetableForm((current) => ({ ...current, location }))}
+              placeholder="Room 204"
+              value={timetableForm.location}
+            />
+            <ChipGroup
+              label="Type"
+              onSelect={(type) => setTimetableForm((current) => ({ ...current, type }))}
+              options={toOptions<TimetableType>(['class', 'lab', 'study', 'work', 'personal', 'other'])}
+              selected={timetableForm.type}
+            />
+            <ChipGroup
+              label="Subject"
+              onSelect={(value) =>
+                setTimetableForm((current) => ({ ...current, subject_id: value === NONE ? null : value }))
+              }
+              options={[
+                { label: 'None', value: NONE },
+                ...subjects.map((subject) => ({ dotColor: subject.color, label: subject.name, value: subject.id })),
+              ]}
+              scrollable
+              selected={timetableForm.subject_id ?? NONE}
+            />
+          </>
+        ) : null}
+      </Sheet>
+    </Screen>
   );
 }
 
-function ScheduleGroup({
-  blocks,
-  emptyText,
-  onDelete,
+function ScheduleCard({
+  block,
+  busy,
+  colors,
   onEdit,
   onStatus,
-  title,
+  showDate,
+  subjectName,
 }: {
-  blocks: ScheduleBlockRow[];
-  emptyText: string;
-  onDelete: (id: string) => void;
-  onEdit: (block: ScheduleBlockRow) => void;
-  onStatus: (block: ScheduleBlockRow, status: ScheduleStatus) => void;
-  title: string;
+  block: ScheduleBlockRow;
+  busy: boolean;
+  colors: AppColors;
+  onEdit: () => void;
+  onStatus: (status: ScheduleStatus) => void;
+  showDate?: boolean;
+  subjectName?: string;
 }) {
-  const { colors } = usePreferences();
+  const isPlanned = block.status === 'planned';
 
   return (
-    <View style={styles.scheduleGroup}>
-      <Text style={[styles.groupTitle, { color: colors.text }]}>{title}</Text>
-      {blocks.length === 0 ? (
-        <View style={[styles.smallEmpty, { backgroundColor: colors.card, borderColor: colors.border }]}>
-          <Text style={[styles.smallEmptyText, { color: colors.muted }]}>{emptyText}</Text>
+    <Card onPress={onEdit} style={[styles.itemCard, !isPlanned && styles.dimmed]}>
+      <TimeColumn colors={colors} end={block.end_time} start={block.start_time} />
+      <View style={[styles.categoryBar, { backgroundColor: categoryColors[block.category] ?? colors.primary }]} />
+      <View style={styles.flex}>
+        <Text style={[styles.itemTitle, { color: colors.text }, block.status === 'completed' && styles.strikethrough]}>
+          {block.title}
+        </Text>
+        <Text style={[styles.itemMeta, { color: colors.muted }]}>
+          {[showDate ? formatRelativeDate(block.scheduled_date) : null, capitalize(block.category), subjectName]
+            .filter(Boolean)
+            .join(' · ')}
+        </Text>
+        {block.description ? (
+          <Text numberOfLines={2} style={[styles.itemText, { color: colors.muted }]}>
+            {block.description}
+          </Text>
+        ) : null}
+        <View style={styles.statusRow}>
+          {busy ? (
+            <ActivityIndicator color={colors.primary} size="small" />
+          ) : isPlanned ? (
+            <>
+              <StatusButton color={colors.success} icon="check" label="Done" onPress={() => onStatus('completed')} />
+              <StatusButton color={colors.muted} icon="redo" label="Skip" onPress={() => onStatus('skipped')} />
+            </>
+          ) : (
+            <>
+              <Badge
+                color={block.status === 'completed' ? colors.success : colors.warning}
+                icon={block.status === 'completed' ? 'check-circle' : 'remove-circle-outline'}
+                label={capitalize(block.status)}
+              />
+              <StatusButton color={colors.primary} icon="undo" label="Undo" onPress={() => onStatus('planned')} />
+            </>
+          )}
         </View>
-      ) : (
-        blocks.map((block) => (
-          <View key={block.id} style={[styles.itemCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
-            <View style={[styles.typeBadge, { backgroundColor: statusColor(block.status, colors) }]}>
-              <MaterialIcons name={statusIcon(block.status)} size={18} color="#FFFFFF" />
-            </View>
-            <Pressable onPress={() => onEdit(block)} style={styles.itemCopy}>
-              <Text style={[styles.itemTitle, { color: colors.text }]}>{block.title}</Text>
-              <Text style={[styles.itemMeta, { color: colors.muted }]}>
-                {block.scheduled_date} · {formatTimeRange(block.start_time, block.end_time)} · {block.category}
-              </Text>
-              {block.description ? <Text style={[styles.itemText, { color: colors.muted }]}>{block.description}</Text> : null}
-              <View style={styles.statusRow}>
-                {scheduleStatuses.map((status) => (
-                  <Pressable key={status} onPress={() => onStatus(block, status)}>
-                    <Text style={[styles.statusText, { color: block.status === status ? colors.primary : colors.muted }]}>
-                      {status}
-                    </Text>
-                  </Pressable>
-                ))}
-              </View>
-            </Pressable>
-            <Pressable onPress={() => onDelete(block.id)} style={styles.iconOnly}>
-              <MaterialIcons name="delete-outline" size={21} color={colors.danger} />
-            </Pressable>
-          </View>
-        ))
-      )}
-    </View>
-  );
-}
-
-function SummaryCard({ icon, label, value }: { icon: keyof typeof MaterialIcons.glyphMap; label: string; value: string }) {
-  const { colors } = usePreferences();
-
-  return (
-    <View style={[styles.summaryCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
-      <View style={[styles.typeBadge, { backgroundColor: colors.primarySoft }]}>
-        <MaterialIcons name={icon} size={20} color={colors.primary} />
       </View>
-      <View>
-        <Text style={[styles.summaryValue, { color: colors.text }]}>{value}</Text>
-        <Text style={[styles.summaryLabel, { color: colors.muted }]}>{label}</Text>
-      </View>
-    </View>
+    </Card>
   );
 }
 
-function EmptyState({ icon, text, title }: { icon: keyof typeof MaterialIcons.glyphMap; text: string; title: string }) {
-  const { colors } = usePreferences();
-
-  return (
-    <View style={[styles.emptyCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
-      <MaterialIcons name={icon} size={30} color={colors.muted} />
-      <Text style={[styles.emptyTitle, { color: colors.text }]}>{title}</Text>
-      <Text style={[styles.emptyText, { color: colors.muted }]}>{text}</Text>
-    </View>
-  );
-}
-
-function InputField({
+function StatusButton({
+  color,
+  icon,
   label,
-  onChangeText,
-  placeholder,
-  value,
+  onPress,
 }: {
+  color: string;
+  icon: 'check' | 'redo' | 'undo';
   label: string;
-  onChangeText: (value: string) => void;
-  placeholder?: string;
-  value: string;
+  onPress: () => void;
 }) {
-  const { colors } = usePreferences();
-
-  return (
-    <View style={styles.field}>
-      <Text style={[styles.inputLabel, { color: colors.muted }]}>{label}</Text>
-      <TextInput
-        onChangeText={onChangeText}
-        placeholder={placeholder}
-        placeholderTextColor={colors.muted}
-        style={[styles.input, { backgroundColor: colors.background, borderColor: colors.border, color: colors.text }]}
-        value={value}
-      />
-    </View>
-  );
-}
-
-function ChipGroup<T extends string>({
-  label,
-  onSelect,
-  options,
-  selected,
-}: {
-  label: string;
-  onSelect: (value: T) => void;
-  options: T[];
-  selected: T;
-}) {
-  const { colors } = usePreferences();
-
-  return (
-    <>
-      <Text style={[styles.inputLabel, { color: colors.muted }]}>{label}</Text>
-      <View style={styles.chipRow}>
-        {options.map((option) => (
-          <Chip key={option} active={selected === option} label={option} onPress={() => onSelect(option)} />
-        ))}
-      </View>
-    </>
-  );
-}
-
-function Chip({ active, label, onPress }: { active: boolean; label: string; onPress: () => void }) {
-  const { colors } = usePreferences();
-
   return (
     <Pressable
+      accessibilityRole="button"
+      hitSlop={6}
       onPress={onPress}
-      style={[
-        styles.chip,
-        {
-          backgroundColor: active ? colors.primary : colors.elevated,
-          borderColor: active ? colors.primary : colors.border,
-        },
-      ]}>
-      <Text style={[styles.chipText, { color: active ? '#FFFFFF' : colors.text }]}>{label}</Text>
+      style={[styles.statusButton, { backgroundColor: `${color}1A` }]}>
+      <MaterialIcons color={color} name={icon} size={14} />
+      <Text style={[styles.statusButtonText, { color }]}>{label}</Text>
     </Pressable>
   );
 }
 
-function OptionPicker({
-  label,
-  onSelect,
-  options,
-  selectedId,
-}: {
-  label: string;
-  onSelect: (id: string | null) => void;
-  options: { id: string; label: string }[];
-  selectedId: string | null;
-}) {
-  const { colors } = usePreferences();
-
+function TimeColumn({ colors, end, start }: { colors: AppColors; end: string | null; start: string | null }) {
   return (
-    <>
-      <Text style={[styles.inputLabel, { color: colors.muted }]}>{label}</Text>
-      <View style={styles.chipRow}>
-        <Chip active={selectedId === null} label="None" onPress={() => onSelect(null)} />
-        {options.map((option) => (
-          <Chip key={option.id} active={selectedId === option.id} label={option.label} onPress={() => onSelect(option.id)} />
-        ))}
-      </View>
-    </>
+    <View style={styles.timeColumn}>
+      <Text style={[styles.timeStart, { color: colors.text }]}>{trimTime(start) || '—'}</Text>
+      {end ? <Text style={[styles.timeEnd, { color: colors.muted }]}>{trimTime(end)}</Text> : null}
+    </View>
   );
 }
 
+function TimeFields({
+  end,
+  onEnd,
+  onStart,
+  start,
+}: {
+  end: string;
+  onEnd: (value: string) => void;
+  onStart: (value: string) => void;
+  start: string;
+}) {
+  const startError = start.trim() && !normalizeTime(start) ? 'Use HH:MM' : undefined;
+  const endError = end.trim() && !normalizeTime(end) ? 'Use HH:MM' : undefined;
+
+  return (
+    <View style={styles.twoColumn}>
+      <View style={styles.flex}>
+        <TextField
+          error={startError}
+          keyboardType="numbers-and-punctuation"
+          label="Start"
+          onChangeText={onStart}
+          placeholder="09:00"
+          value={start}
+        />
+      </View>
+      <View style={styles.flex}>
+        <TextField
+          error={endError}
+          keyboardType="numbers-and-punctuation"
+          label="End"
+          onChangeText={onEnd}
+          placeholder="10:30"
+          value={end}
+        />
+      </View>
+    </View>
+  );
+}
+
+function emptyRoutineForm(): RoutineForm {
+  return {
+    category: 'study',
+    days_of_week: [todayLabel()],
+    description: '',
+    end_time: '',
+    is_active: true,
+    repeat_type: 'daily',
+    start_time: '',
+    title: '',
+  };
+}
+
+function emptyScheduleForm(date: string): ScheduleForm {
+  return {
+    category: 'study',
+    description: '',
+    end_time: '',
+    linked_subject_id: null,
+    linked_task_id: null,
+    scheduled_date: date,
+    start_time: '',
+    status: 'planned',
+    title: '',
+  };
+}
+
+function emptyTimetableForm(day: string): TimetableForm {
+  return {
+    day_of_week: day,
+    end_time: '',
+    location: '',
+    start_time: '',
+    subject_id: null,
+    title: '',
+    type: 'class',
+  };
+}
+
 function shouldShowToday(routine: RoutineRow) {
-  const todayLabel = weekdayOptions[new Date().getDay()];
-
-  if (routine.repeat_type === 'daily') {
-    return true;
-  }
-
   if (routine.repeat_type === 'weekly') {
-    return (routine.days_of_week ?? []).includes(todayLabel);
+    return (routine.days_of_week ?? []).includes(todayLabel());
   }
 
-  return routine.repeat_type === 'none';
+  return true;
 }
 
-function trimTime(value: string | null) {
-  return value?.slice(0, 5) ?? '';
+function sortDays(days: string[]) {
+  return [...days].sort((first, second) => weekOrder.indexOf(first) - weekOrder.indexOf(second));
 }
 
-function formatTimeRange(start: string | null, end: string | null) {
-  return `${trimTime(start) || '--:--'} - ${trimTime(end) || '--:--'}`;
+function sortByTime<T extends { start_time: string | null }>(items: T[]) {
+  return [...items].sort((first, second) => trimTime(first.start_time).localeCompare(trimTime(second.start_time)));
 }
 
-function toDateKey(date: Date) {
-  const year = date.getFullYear();
-  const month = `${date.getMonth() + 1}`.padStart(2, '0');
-  const day = `${date.getDate()}`.padStart(2, '0');
-
-  return `${year}-${month}-${day}`;
+function sortSchedule(blocks: ScheduleBlockRow[]) {
+  return [...blocks].sort(
+    (first, second) =>
+      first.scheduled_date.localeCompare(second.scheduled_date) ||
+      trimTime(first.start_time).localeCompare(trimTime(second.start_time)),
+  );
 }
 
-function sortScheduleBlocks(blocks: ScheduleBlockRow[]) {
-  return [...blocks].sort((first, second) => {
-    const dateCompare = first.scheduled_date.localeCompare(second.scheduled_date);
-    return dateCompare === 0 ? trimTime(first.start_time).localeCompare(trimTime(second.start_time)) : dateCompare;
-  });
-}
-
-function statusIcon(status: ScheduleStatus): keyof typeof MaterialIcons.glyphMap {
-  if (status === 'completed') {
-    return 'check';
-  }
-
-  if (status === 'skipped') {
-    return 'remove';
-  }
-
-  return 'event';
-}
-
-function statusColor(status: ScheduleStatus, colors: ReturnType<typeof usePreferences>['colors']) {
-  if (status === 'completed') {
-    return colors.accent;
-  }
-
-  if (status === 'skipped') {
-    return colors.warning;
-  }
-
-  return colors.primary;
+function capitalize(value: string) {
+  return value.charAt(0).toUpperCase() + value.slice(1).replace('_', ' ');
 }
 
 const styles = StyleSheet.create({
-  safeArea: {
+  flex: {
     flex: 1,
   },
-  container: {
-    padding: 20,
-    paddingBottom: 100,
+  body: {
+    marginTop: spacing.lg,
   },
-  header: {
+  list: {
+    gap: 10,
+  },
+  stripScroll: {
+    marginHorizontal: -spacing.xl,
+  },
+  strip: {
+    gap: spacing.sm,
+    paddingHorizontal: spacing.xl,
+  },
+  dayPill: {
     alignItems: 'center',
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginBottom: 18,
+    borderRadius: radius.lg,
+    borderWidth: StyleSheet.hairlineWidth,
+    gap: 2,
+    paddingVertical: 10,
+    width: 58,
   },
-  eyebrow: {
-    fontSize: 13,
-    fontWeight: '900',
-    textTransform: 'uppercase',
-  },
-  title: {
-    fontSize: 28,
-    fontWeight: '900',
-    lineHeight: 34,
-    maxWidth: 280,
-  },
-  addButton: {
-    alignItems: 'center',
-    borderRadius: 18,
-    height: 48,
-    justifyContent: 'center',
-    width: 48,
-  },
-  segmented: {
-    borderRadius: 20,
-    borderWidth: 1,
-    flexDirection: 'row',
-    gap: 4,
-    marginBottom: 16,
-    padding: 4,
-  },
-  segment: {
-    alignItems: 'center',
-    borderRadius: 16,
-    flex: 1,
-    gap: 5,
-    justifyContent: 'center',
-    minHeight: 58,
-    paddingVertical: 8,
-  },
-  segmentText: {
+  dayPillWeekday: {
     fontSize: 11,
-    fontWeight: '900',
+    fontWeight: '600',
   },
-  feedbackCard: {
-    alignItems: 'center',
-    borderRadius: 18,
-    borderWidth: 1,
-    flexDirection: 'row',
-    gap: 10,
-    marginBottom: 14,
-    padding: 12,
-  },
-  feedbackText: {
-    flex: 1,
-    fontSize: 13,
-    fontWeight: '700',
-    lineHeight: 18,
-  },
-  retryText: {
-    fontSize: 12,
-    fontWeight: '900',
-  },
-  card: {
-    borderRadius: 22,
-    borderWidth: 1,
-    padding: 16,
-  },
-  loadingCard: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    gap: 10,
-  },
-  loadingText: {
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  summaryCard: {
-    alignItems: 'center',
-    borderRadius: 22,
-    borderWidth: 1,
-    flexDirection: 'row',
-    gap: 12,
-    marginBottom: 14,
-    padding: 16,
-  },
-  summaryValue: {
-    fontSize: 24,
-    fontWeight: '900',
-  },
-  summaryLabel: {
-    fontSize: 13,
-    fontWeight: '800',
-    marginTop: 2,
-  },
-  emptyCard: {
-    alignItems: 'center',
-    borderRadius: 24,
-    borderWidth: 1,
-    padding: 28,
-  },
-  emptyTitle: {
-    fontSize: 18,
-    fontWeight: '900',
-    marginTop: 10,
-  },
-  emptyText: {
-    fontSize: 14,
-    lineHeight: 20,
-    marginTop: 5,
-    textAlign: 'center',
-  },
-  scheduleGroup: {
-    marginBottom: 16,
-  },
-  groupTitle: {
-    fontSize: 20,
-    fontWeight: '900',
-    marginBottom: 10,
-  },
-  smallEmpty: {
-    borderRadius: 18,
-    borderWidth: 1,
-    padding: 14,
-  },
-  smallEmptyText: {
-    fontSize: 13,
+  dayPillDate: {
+    fontSize: 19,
+    fontVariant: ['tabular-nums'],
     fontWeight: '800',
   },
-  dayGroup: {
-    marginBottom: 18,
+  dayPillDot: {
+    borderRadius: 3,
+    height: 5,
+    width: 5,
   },
-  dayTitle: {
-    fontSize: 18,
-    fontWeight: '900',
-    marginBottom: 8,
-  },
-  dayEmpty: {
-    fontSize: 13,
-    fontWeight: '800',
-    marginBottom: 6,
+  dayChips: {
+    marginBottom: -spacing.lg,
   },
   itemCard: {
     alignItems: 'flex-start',
-    borderRadius: 22,
-    borderWidth: 1,
     flexDirection: 'row',
-    gap: 12,
-    marginBottom: 10,
+    gap: spacing.md,
     padding: 14,
   },
-  itemCopy: {
-    flex: 1,
+  dimmed: {
+    opacity: 0.7,
+  },
+  timeColumn: {
+    minWidth: 44,
+  },
+  timeStart: {
+    fontSize: 14,
+    fontVariant: ['tabular-nums'],
+    fontWeight: '700',
+  },
+  timeEnd: {
+    fontSize: 12,
+    fontVariant: ['tabular-nums'],
+    marginTop: 2,
+  },
+  categoryBar: {
+    alignSelf: 'stretch',
+    borderRadius: 2,
+    width: 4,
+  },
+  check: {
+    alignItems: 'center',
+    borderRadius: radius.pill,
+    borderWidth: 2,
+    height: 26,
+    justifyContent: 'center',
+    width: 26,
   },
   itemTitle: {
-    fontSize: 16,
-    fontWeight: '900',
+    fontSize: 15,
+    fontWeight: '600',
+  },
+  strikethrough: {
+    textDecorationLine: 'line-through',
   },
   itemMeta: {
-    fontSize: 12,
-    fontWeight: '800',
-    marginTop: 4,
-    textTransform: 'capitalize',
+    fontSize: 13,
+    marginTop: 3,
   },
   itemText: {
     fontSize: 13,
     lineHeight: 18,
     marginTop: 6,
   },
-  iconOnly: {
-    padding: 3,
-  },
-  checkButton: {
-    alignItems: 'center',
-    borderRadius: 14,
-    borderWidth: 2,
-    height: 28,
-    justifyContent: 'center',
-    marginTop: 3,
-    width: 28,
-  },
-  typeBadge: {
-    alignItems: 'center',
-    borderRadius: 16,
-    height: 36,
-    justifyContent: 'center',
-    width: 36,
-  },
   statusRow: {
+    alignItems: 'center',
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 12,
+    gap: spacing.sm,
     marginTop: 10,
   },
-  statusText: {
+  statusButton: {
+    alignItems: 'center',
+    borderRadius: radius.pill,
+    flexDirection: 'row',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  statusButtonText: {
     fontSize: 12,
-    fontWeight: '900',
-    textTransform: 'capitalize',
+    fontWeight: '700',
   },
-  modalOverlay: {
-    backgroundColor: 'rgba(9, 9, 11, 0.62)',
-    flex: 1,
-    justifyContent: 'flex-end',
-  },
-  modalCard: {
-    borderTopLeftRadius: 28,
-    borderTopRightRadius: 28,
-    maxHeight: '92%',
-    padding: 20,
-  },
-  modalHeader: {
+  routineSummary: {
     alignItems: 'center',
     flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginBottom: 12,
+    gap: spacing.lg,
   },
-  modalTitle: {
-    fontSize: 24,
-    fontWeight: '900',
-    textTransform: 'capitalize',
-  },
-  modalSubtitle: {
-    fontSize: 13,
-    fontWeight: '700',
-    marginTop: 4,
-  },
-  closeButton: {
-    alignItems: 'center',
-    borderRadius: 16,
-    height: 42,
-    justifyContent: 'center',
-    width: 42,
-  },
-  field: {
-    flex: 1,
-    marginBottom: 10,
-  },
-  inputLabel: {
-    fontSize: 12,
-    fontWeight: '900',
-    marginBottom: 7,
-    marginTop: 8,
-    textTransform: 'uppercase',
-  },
-  input: {
-    borderRadius: 16,
-    borderWidth: 1,
-    fontSize: 15,
+  routineSummaryValue: {
+    fontSize: 14,
     fontWeight: '800',
-    minHeight: 48,
-    paddingHorizontal: 13,
+  },
+  routineSummaryTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  routineSummaryText: {
+    fontSize: 13,
+    marginTop: 2,
   },
   twoColumn: {
     flexDirection: 'row',
-    gap: 10,
-  },
-  chipRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-    marginBottom: 10,
-  },
-  chip: {
-    borderRadius: 999,
-    borderWidth: 1,
-    justifyContent: 'center',
-    minHeight: 36,
-    paddingHorizontal: 12,
-  },
-  chipText: {
-    fontSize: 12,
-    fontWeight: '900',
-    textTransform: 'capitalize',
+    gap: spacing.md,
   },
   toggleRow: {
     alignItems: 'center',
-    borderRadius: 18,
+    borderRadius: radius.md,
     flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginTop: 8,
-    padding: 12,
+    marginBottom: spacing.lg,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+  toggleTitle: {
+    fontSize: 15,
+    fontWeight: '600',
   },
   toggleText: {
-    fontSize: 14,
-    fontWeight: '900',
-  },
-  formError: {
-    fontSize: 13,
-    fontWeight: '700',
-    marginTop: 8,
-  },
-  modalActions: {
-    flexDirection: 'row',
-    gap: 10,
-    marginTop: 14,
-    paddingBottom: 12,
-  },
-  deleteButton: {
-    alignItems: 'center',
-    borderRadius: 16,
-    justifyContent: 'center',
-    paddingHorizontal: 16,
-  },
-  deleteButtonText: {
-    fontSize: 15,
-    fontWeight: '900',
-  },
-  saveButton: {
-    alignItems: 'center',
-    borderRadius: 16,
-    flex: 1,
-    justifyContent: 'center',
-    minHeight: 52,
-  },
-  saveButtonText: {
-    color: '#FFFFFF',
-    fontSize: 15,
-    fontWeight: '900',
+    fontSize: 12,
+    marginTop: 2,
   },
 });

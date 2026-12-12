@@ -1,450 +1,280 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
+import Constants from 'expo-constants';
+import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { Banner, Button, Card, IconName, SectionHeader, SegmentedControl, Stepper, TextField } from '@/components/ui/primitives';
+import { Screen, ScreenHeader } from '@/components/ui/screen';
+import { radius, spacing } from '@/constants/app-theme';
 import { useAuth } from '@/contexts/auth-context';
-import { ThemePreference, usePreferences } from '@/contexts/preferences-context';
+import { ThemePreference, TimerPreferences, usePreferences } from '@/contexts/preferences-context';
 import { useProfile } from '@/contexts/profile-context';
-
-const themeOptions: { label: string; value: ThemePreference }[] = [
-  { label: 'System', value: 'system' },
-  { label: 'Light', value: 'light' },
-  { label: 'Dark', value: 'dark' },
-];
+import { confirmAction } from '@/lib/confirm';
 
 export default function SettingsScreen() {
   const { session, signOut } = useAuth();
-  const {
-    colors,
-    resolvedColorScheme,
-    setThemePreference,
-    themePreference,
-    timerPreferences,
-    updateTimerPreferences,
-  } = usePreferences();
+  const { colors, setThemePreference, themePreference, timerPreferences, updateTimerPreferences } = usePreferences();
   const { fullName, isLoadingProfile, profileError, updateFullName } = useProfile();
   const [nameInput, setNameInput] = useState(fullName);
-  const [focusInput, setFocusInput] = useState(String(timerPreferences.focusMinutes));
-  const [shortBreakInput, setShortBreakInput] = useState(String(timerPreferences.shortBreakMinutes));
-  const [longBreakInput, setLongBreakInput] = useState(String(timerPreferences.longBreakMinutes));
+  const [timerDraft, setTimerDraft] = useState<TimerPreferences>(timerPreferences);
   const [isSavingProfile, setIsSavingProfile] = useState(false);
-  const [isSavingPreferences, setIsSavingPreferences] = useState(false);
+  const [isSavingTimer, setIsSavingTimer] = useState(false);
   const [isSigningOut, setIsSigningOut] = useState(false);
-  const [settingsMessage, setSettingsMessage] = useState('');
-  const [settingsError, setSettingsError] = useState('');
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
   const email = session?.user.email ?? 'Student account';
   const displayName = fullName || email.split('@')[0] || 'Student';
+  const nameChanged = nameInput.trim() !== fullName;
+  const timerChanged = (Object.keys(timerDraft) as (keyof TimerPreferences)[]).some(
+    (key) => timerDraft[key] !== timerPreferences[key],
+  );
 
   useEffect(() => {
     setNameInput(fullName);
   }, [fullName]);
 
   useEffect(() => {
-    setFocusInput(String(timerPreferences.focusMinutes));
-    setShortBreakInput(String(timerPreferences.shortBreakMinutes));
-    setLongBreakInput(String(timerPreferences.longBreakMinutes));
+    setTimerDraft(timerPreferences);
   }, [timerPreferences]);
 
-  async function handleSaveProfile() {
-    setIsSavingProfile(true);
-    setSettingsError('');
-    setSettingsMessage('');
+  async function run(task: () => Promise<void>, successMessage: string, setBusy: (value: boolean) => void) {
+    setBusy(true);
+    setError('');
+    setMessage('');
 
     try {
-      await updateFullName(nameInput);
-      setSettingsMessage('Profile updated.');
-    } catch (error) {
-      setSettingsError(error instanceof Error ? error.message : 'Could not update profile.');
+      await task();
+      setMessage(successMessage);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Something went wrong.');
     } finally {
-      setIsSavingProfile(false);
-    }
-  }
-
-  async function handleSaveTimerPreferences() {
-    setIsSavingPreferences(true);
-    setSettingsError('');
-    setSettingsMessage('');
-
-    try {
-      await updateTimerPreferences({
-        focusMinutes: Number(focusInput),
-        longBreakMinutes: Number(longBreakInput),
-        shortBreakMinutes: Number(shortBreakInput),
-      });
-      setSettingsMessage('Timer preferences saved.');
-    } catch (error) {
-      setSettingsError(error instanceof Error ? error.message : 'Could not save timer preferences.');
-    } finally {
-      setIsSavingPreferences(false);
+      setBusy(false);
     }
   }
 
   async function handleSignOut() {
+    const confirmed = await confirmAction({
+      confirmLabel: 'Log out',
+      message: 'You can log back in any time with your email and password.',
+      title: 'Log out of StudyPulse?',
+    });
+
+    if (!confirmed) {
+      return;
+    }
+
     setIsSigningOut(true);
-    setSettingsError('');
 
     try {
       await signOut();
-    } catch (error) {
-      setSettingsError(error instanceof Error ? error.message : 'Could not log out.');
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Could not log out.');
       setIsSigningOut(false);
     }
   }
 
+  const updateDraft = (key: keyof TimerPreferences) => (value: number) =>
+    setTimerDraft((current) => ({ ...current, [key]: value }));
+
   return (
-    <SafeAreaView style={[styles.safeArea, { backgroundColor: colors.background }]}>
-      <ScrollView contentContainerStyle={styles.container} showsVerticalScrollIndicator={false}>
-        <Text style={[styles.title, { color: colors.text }]}>Settings</Text>
-        <Text style={[styles.subtitle, { color: colors.muted }]}>
-          Shape StudyPulse around your school routine.
-        </Text>
+    <Screen>
+      <ScreenHeader title="Settings" />
 
-        {settingsError || profileError ? (
-          <View style={[styles.feedbackCard, { backgroundColor: colors.dangerSoft, borderColor: colors.danger }]}>
-            <MaterialIcons name="error-outline" size={20} color={colors.danger} />
-            <Text style={[styles.feedbackText, { color: colors.danger }]}>
-              {settingsError || profileError}
-            </Text>
-          </View>
-        ) : null}
+      {error || profileError ? <Banner message={error || profileError} /> : null}
+      {message ? <Banner message={message} tone="success" /> : null}
 
-        {settingsMessage ? (
-          <View style={[styles.feedbackCard, { backgroundColor: colors.successSoft, borderColor: colors.success }]}>
-            <MaterialIcons name="check-circle" size={20} color={colors.success} />
-            <Text style={[styles.feedbackText, { color: colors.success }]}>{settingsMessage}</Text>
-          </View>
-        ) : null}
-
-        <View style={[styles.profileCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
-          <View style={[styles.avatar, { backgroundColor: colors.primarySoft }]}>
-            <Text style={[styles.avatarText, { color: colors.primary }]}>
-              {displayName.charAt(0).toUpperCase()}
-            </Text>
-          </View>
-          <View style={styles.profileCopy}>
-            <Text style={[styles.profileName, { color: colors.text }]}>{displayName}</Text>
-            <Text style={[styles.profileMeta, { color: colors.muted }]}>{email}</Text>
-          </View>
-          {isLoadingProfile ? <ActivityIndicator color={colors.primary} /> : null}
+      <Card style={styles.profile}>
+        <View style={[styles.avatar, { backgroundColor: colors.primary }]}>
+          <Text style={[styles.avatarText, { color: colors.onPrimary }]}>{displayName.charAt(0).toUpperCase()}</Text>
         </View>
-
-        <View style={styles.section}>
-          <Text style={[styles.sectionTitle, { color: colors.text }]}>Profile</Text>
-          <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
-            <Text style={[styles.inputLabel, { color: colors.muted }]}>Display name</Text>
-            <TextInput
-              onChangeText={setNameInput}
-              placeholder="Your name"
-              placeholderTextColor={colors.muted}
-              style={[
-                styles.input,
-                { backgroundColor: colors.background, borderColor: colors.border, color: colors.text },
-              ]}
-              value={nameInput}
-            />
-            <Pressable
-              disabled={isSavingProfile}
-              onPress={handleSaveProfile}
-              style={[styles.primaryButton, { backgroundColor: colors.primary }]}>
-              {isSavingProfile ? (
-                <ActivityIndicator color="#FFFFFF" />
-              ) : (
-                <Text style={styles.primaryButtonText}>Save profile</Text>
-              )}
-            </Pressable>
-          </View>
-        </View>
-
-        <View style={styles.section}>
-          <Text style={[styles.sectionTitle, { color: colors.text }]}>Appearance</Text>
-          <View style={styles.segmentRow}>
-            {themeOptions.map((option) => (
-              <Pressable
-                key={option.value}
-                onPress={() => setThemePreference(option.value)}
-                style={[
-                  styles.segment,
-                  {
-                    backgroundColor: themePreference === option.value ? colors.primary : colors.card,
-                    borderColor: colors.border,
-                  },
-                ]}>
-                <Text
-                  style={[
-                    styles.segmentText,
-                    { color: themePreference === option.value ? '#FFFFFF' : colors.text },
-                  ]}>
-                  {option.label}
-                </Text>
-              </Pressable>
-            ))}
-          </View>
-          <Text style={[styles.helpText, { color: colors.muted }]}>
-            Current mode: {resolvedColorScheme}
+        <View style={styles.flex}>
+          <Text numberOfLines={1} style={[styles.profileName, { color: colors.text }]}>
+            {displayName}
+          </Text>
+          <Text numberOfLines={1} style={[styles.profileEmail, { color: colors.muted }]}>
+            {email}
           </Text>
         </View>
+        {isLoadingProfile ? <ActivityIndicator color={colors.primary} /> : null}
+      </Card>
 
-        <View style={styles.section}>
-          <Text style={[styles.sectionTitle, { color: colors.text }]}>Timer preferences</Text>
-          <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
-            <NumberField
-              label="Focus duration"
-              onChangeText={setFocusInput}
-              value={focusInput}
-            />
-            <NumberField
-              label="Short break duration"
-              onChangeText={setShortBreakInput}
-              value={shortBreakInput}
-            />
-            <NumberField
-              label="Long break duration"
-              onChangeText={setLongBreakInput}
-              value={longBreakInput}
-            />
-            <Pressable
-              disabled={isSavingPreferences}
-              onPress={handleSaveTimerPreferences}
-              style={[styles.primaryButton, { backgroundColor: colors.primary }]}>
-              {isSavingPreferences ? (
-                <ActivityIndicator color="#FFFFFF" />
-              ) : (
-                <Text style={styles.primaryButtonText}>Save timer settings</Text>
-              )}
-            </Pressable>
-          </View>
-        </View>
+      <SectionHeader title="Profile" />
+      <Card>
+        <TextField
+          autoCapitalize="words"
+          label="Display name"
+          onChangeText={setNameInput}
+          placeholder="Your name"
+          returnKeyType="done"
+          value={nameInput}
+        />
+        <Button
+          disabled={!nameChanged}
+          label="Save name"
+          loading={isSavingProfile}
+          onPress={() => run(() => updateFullName(nameInput), 'Profile updated.', setIsSavingProfile)}
+          variant="secondary"
+        />
+      </Card>
 
-        <View style={styles.section}>
-          <Text style={[styles.sectionTitle, { color: colors.text }]}>Account</Text>
-          <Pressable
-            disabled={isSigningOut}
-            onPress={handleSignOut}
-            style={[
-              styles.logoutButton,
-              { backgroundColor: colors.dangerSoft, borderColor: colors.danger },
-              isSigningOut && styles.logoutButtonDisabled,
-            ]}>
-            <MaterialIcons name="logout" size={20} color={colors.danger} />
-            <Text style={[styles.logoutButtonText, { color: colors.danger }]}>
-              {isSigningOut ? 'Logging out...' : 'Log out'}
-            </Text>
-          </Pressable>
-        </View>
+      <SectionHeader title="Appearance" />
+      <SegmentedControl<ThemePreference>
+        onChange={(value) => setThemePreference(value)}
+        options={[
+          { icon: 'brightness-auto', label: 'System', value: 'system' },
+          { icon: 'light-mode', label: 'Light', value: 'light' },
+          { icon: 'dark-mode', label: 'Dark', value: 'dark' },
+        ]}
+        value={themePreference}
+      />
 
-        <View style={[styles.infoCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
-          <Text style={[styles.infoTitle, { color: colors.text }]}>StudyPulse</Text>
-          <Text style={[styles.infoText, { color: colors.muted }]}>
-            Version 1.0 preview. Built for tasks, focus sessions, subject tracking, and steady study habits.
-          </Text>
-        </View>
-      </ScrollView>
-    </SafeAreaView>
+      <SectionHeader title="Focus timer" />
+      <Card style={styles.timerCard}>
+        <Stepper
+          label="Focus length"
+          max={120}
+          min={5}
+          onChange={updateDraft('focusMinutes')}
+          step={5}
+          suffix="min"
+          value={timerDraft.focusMinutes}
+        />
+        <Stepper
+          label="Short break"
+          max={30}
+          onChange={updateDraft('shortBreakMinutes')}
+          suffix="min"
+          value={timerDraft.shortBreakMinutes}
+        />
+        <Stepper
+          label="Long break"
+          max={60}
+          min={5}
+          onChange={updateDraft('longBreakMinutes')}
+          step={5}
+          suffix="min"
+          value={timerDraft.longBreakMinutes}
+        />
+        <Stepper
+          label="Daily focus goal"
+          max={600}
+          min={15}
+          onChange={updateDraft('dailyGoalMinutes')}
+          step={15}
+          suffix="min"
+          value={timerDraft.dailyGoalMinutes}
+        />
+        <Button
+          disabled={!timerChanged}
+          label="Save timer settings"
+          loading={isSavingTimer}
+          onPress={() => run(() => updateTimerPreferences(timerDraft), 'Timer settings saved.', setIsSavingTimer)}
+          style={styles.timerButton}
+          variant="secondary"
+        />
+      </Card>
+
+      <SectionHeader title="Study" />
+      <Card style={styles.linkCard}>
+        <LinkRow icon="menu-book" label="Manage subjects" onPress={() => router.navigate('/subjects')} />
+        <View style={[styles.divider, { backgroundColor: colors.border }]} />
+        <LinkRow icon="insights" label="View stats" onPress={() => router.navigate('/stats')} />
+      </Card>
+
+      <SectionHeader title="Account" />
+      <Button icon="logout" label="Log out" loading={isSigningOut} onPress={handleSignOut} variant="danger" />
+
+      <Text style={[styles.version, { color: colors.subtle }]}>
+        StudyPulse {Constants.expoConfig?.version ?? '1.0.0'}
+      </Text>
+    </Screen>
   );
 }
 
-function NumberField({
-  label,
-  onChangeText,
-  value,
-}: {
-  label: string;
-  onChangeText: (value: string) => void;
-  value: string;
-}) {
+function LinkRow({ icon, label, onPress }: { icon: IconName; label: string; onPress: () => void }) {
   const { colors } = usePreferences();
 
   return (
-    <View style={styles.numberRow}>
-      <Text style={[styles.settingLabel, { color: colors.text }]}>{label}</Text>
-      <TextInput
-        keyboardType="number-pad"
-        onChangeText={onChangeText}
-        style={[
-          styles.numberInput,
-          { backgroundColor: colors.background, borderColor: colors.border, color: colors.text },
-        ]}
-        value={value}
-      />
-    </View>
+    <Pressable
+      accessibilityRole="button"
+      onPress={onPress}
+      style={({ pressed }) => [styles.linkRow, pressed && styles.pressed]}>
+      <View style={[styles.linkIcon, { backgroundColor: colors.primarySoft }]}>
+        <MaterialIcons color={colors.primary} name={icon} size={19} />
+      </View>
+      <Text style={[styles.linkLabel, { color: colors.text }]}>{label}</Text>
+      <MaterialIcons color={colors.subtle} name="chevron-right" size={22} />
+    </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
-  safeArea: {
+  flex: {
     flex: 1,
   },
-  container: {
-    padding: 20,
-    paddingBottom: 100,
+  pressed: {
+    opacity: 0.7,
   },
-  title: {
-    fontSize: 32,
-    fontWeight: '900',
-  },
-  subtitle: {
-    fontSize: 15,
-    lineHeight: 22,
-    marginTop: 8,
-  },
-  feedbackCard: {
+  profile: {
     alignItems: 'center',
-    borderRadius: 8,
-    borderWidth: 1,
     flexDirection: 'row',
-    gap: 10,
-    marginTop: 16,
-    padding: 12,
-  },
-  feedbackText: {
-    flex: 1,
-    fontSize: 13,
-    fontWeight: '700',
-    lineHeight: 18,
-  },
-  profileCard: {
-    alignItems: 'center',
-    borderRadius: 8,
-    borderWidth: 1,
-    flexDirection: 'row',
-    gap: 14,
-    marginBottom: 24,
-    marginTop: 22,
-    padding: 16,
+    gap: spacing.md,
   },
   avatar: {
     alignItems: 'center',
-    borderRadius: 8,
-    height: 52,
+    borderRadius: 28,
+    height: 56,
     justifyContent: 'center',
-    width: 52,
+    width: 56,
   },
   avatarText: {
-    fontSize: 20,
-    fontWeight: '900',
-  },
-  profileCopy: {
-    flex: 1,
+    fontSize: 22,
+    fontWeight: '800',
   },
   profileName: {
     fontSize: 17,
-    fontWeight: '900',
+    fontWeight: '700',
   },
-  profileMeta: {
+  profileEmail: {
     fontSize: 13,
-    marginTop: 3,
+    marginTop: 2,
   },
-  section: {
-    marginBottom: 24,
+  timerCard: {
+    paddingVertical: spacing.sm,
   },
-  sectionTitle: {
-    fontSize: 20,
-    fontWeight: '900',
-    marginBottom: 12,
+  timerButton: {
+    marginBottom: spacing.sm,
+    marginTop: spacing.sm,
   },
-  card: {
-    borderRadius: 8,
-    borderWidth: 1,
-    padding: 14,
+  linkCard: {
+    paddingVertical: spacing.xs,
   },
-  inputLabel: {
+  linkRow: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: spacing.md,
+    paddingVertical: 10,
+  },
+  linkIcon: {
+    alignItems: 'center',
+    borderRadius: radius.sm,
+    height: 34,
+    justifyContent: 'center',
+    width: 34,
+  },
+  linkLabel: {
+    flex: 1,
+    fontSize: 15,
+    fontWeight: '500',
+  },
+  divider: {
+    height: StyleSheet.hairlineWidth,
+    marginLeft: 46,
+  },
+  version: {
     fontSize: 12,
-    fontWeight: '900',
-    marginBottom: 8,
-    textTransform: 'uppercase',
-  },
-  input: {
-    borderRadius: 8,
-    borderWidth: 1,
-    fontSize: 16,
-    fontWeight: '700',
-    minHeight: 50,
-    paddingHorizontal: 14,
-  },
-  primaryButton: {
-    alignItems: 'center',
-    borderRadius: 8,
-    justifyContent: 'center',
-    marginTop: 14,
-    minHeight: 50,
-  },
-  primaryButtonText: {
-    color: '#FFFFFF',
-    fontSize: 15,
-    fontWeight: '900',
-  },
-  segmentRow: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  segment: {
-    alignItems: 'center',
-    borderRadius: 8,
-    borderWidth: 1,
-    flex: 1,
-    minHeight: 44,
-    justifyContent: 'center',
-  },
-  segmentText: {
-    fontSize: 13,
-    fontWeight: '900',
-  },
-  helpText: {
-    fontSize: 13,
-    fontWeight: '700',
-    marginTop: 8,
-    textTransform: 'capitalize',
-  },
-  numberRow: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginBottom: 10,
-  },
-  settingLabel: {
-    flex: 1,
-    fontSize: 15,
-    fontWeight: '800',
-    paddingRight: 12,
-  },
-  numberInput: {
-    borderRadius: 8,
-    borderWidth: 1,
-    fontSize: 16,
-    fontWeight: '900',
-    minHeight: 44,
+    marginTop: spacing.xxl,
     textAlign: 'center',
-    width: 72,
-  },
-  logoutButton: {
-    alignItems: 'center',
-    borderRadius: 8,
-    borderWidth: 1,
-    flexDirection: 'row',
-    gap: 8,
-    justifyContent: 'center',
-    minHeight: 52,
-  },
-  logoutButtonDisabled: {
-    opacity: 0.7,
-  },
-  logoutButtonText: {
-    fontSize: 15,
-    fontWeight: '900',
-  },
-  infoCard: {
-    borderRadius: 8,
-    borderWidth: 1,
-    padding: 16,
-  },
-  infoTitle: {
-    fontSize: 18,
-    fontWeight: '900',
-  },
-  infoText: {
-    fontSize: 14,
-    lineHeight: 20,
-    marginTop: 6,
   },
 });

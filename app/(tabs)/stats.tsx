@@ -1,52 +1,39 @@
-import MaterialIcons from '@expo/vector-icons/MaterialIcons';
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useCallback, useMemo, useState } from 'react';
+import { StyleSheet, Text, View } from 'react-native';
 
+import { Banner, Card, EmptyState, LoadingState, ProgressBar, SectionHeader, StatTile } from '@/components/ui/primitives';
+import { Screen, ScreenHeader } from '@/components/ui/screen';
+import { radius, spacing } from '@/constants/app-theme';
 import { useAuth } from '@/contexts/auth-context';
 import { usePreferences } from '@/contexts/preferences-context';
+import { LoadOptions, useFocusRefresh } from '@/hooks/use-focus-refresh';
+import { addDays, calculateStreak, formatMinutes, isSameLocalDay, weekdayLabels } from '@/lib/date';
 import { supabase } from '@/lib/supabase';
 
-type TaskStatus = 'todo' | 'in_progress' | 'complete';
-
 type FocusSessionRow = {
-  id: string;
-  user_id: string;
-  task_id: string | null;
-  subject_id: string | null;
   duration_minutes: number;
-  session_type: string;
+  id: string;
   started_at: string;
-  ended_at: string | null;
-  completed: boolean;
+  subject_id: string | null;
+  task_id: string | null;
 };
 
 type TaskRow = {
   id: string;
-  user_id: string;
-  title: string;
+  status: string;
   subject: string;
   subject_id: string | null;
-  status: TaskStatus;
-  completed_pomodoros: number;
 };
 
 type SubjectRow = {
-  id: string;
-  user_id: string;
-  name: string;
   color: string;
+  id: string;
+  name: string;
 };
-
-const focusSessionColumns =
-  'id,user_id,task_id,subject_id,duration_minutes,session_type,started_at,ended_at,completed';
-const taskColumns = 'id,user_id,title,subject,subject_id,status,completed_pomodoros';
-const subjectColumns = 'id,user_id,name,color';
-const weekdayLabels = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 export default function StatsScreen() {
   const { session } = useAuth();
-  const { colors } = usePreferences();
+  const { colors, timerPreferences } = usePreferences();
   const userId = session?.user.id;
   const [focusSessions, setFocusSessions] = useState<FocusSessionRow[]>([]);
   const [tasks, setTasks] = useState<TaskRow[]>([]);
@@ -54,500 +41,309 @@ export default function StatsScreen() {
   const [isLoading, setIsLoading] = useState(true);
   const [screenError, setScreenError] = useState('');
 
-  const fetchStats = useCallback(async () => {
-    if (!userId) {
+  const fetchStats = useCallback(
+    async (options?: LoadOptions) => {
+      if (!userId) {
+        setIsLoading(false);
+        setScreenError('Log in to load your stats.');
+        return;
+      }
+
+      if (!options?.silent) {
+        setIsLoading(true);
+      }
+
+      setScreenError('');
+
+      const [sessionsResult, tasksResult, subjectsResult] = await Promise.all([
+        supabase
+          .from('focus_sessions')
+          .select('id,task_id,subject_id,duration_minutes,started_at')
+          .eq('user_id', userId)
+          .eq('completed', true)
+          .eq('session_type', 'focus')
+          .order('started_at', { ascending: false }),
+        supabase.from('tasks').select('id,subject,subject_id,status').eq('user_id', userId),
+        supabase.from('subjects').select('id,name,color').eq('user_id', userId),
+      ]);
+
       setIsLoading(false);
-      setScreenError('Log in to load your stats.');
-      return;
-    }
 
-    setIsLoading(true);
-    setScreenError('');
+      const error = sessionsResult.error ?? tasksResult.error ?? subjectsResult.error;
 
-    const [sessionsResult, tasksResult, subjectsResult] = await Promise.all([
-      supabase
-        .from('focus_sessions')
-        .select(focusSessionColumns)
-        .eq('user_id', userId)
-        .order('started_at', { ascending: false }),
-      supabase.from('tasks').select(taskColumns).eq('user_id', userId),
-      supabase.from('subjects').select(subjectColumns).eq('user_id', userId),
-    ]);
+      if (error) {
+        setScreenError(error.message);
+        return;
+      }
 
-    if (sessionsResult.error || tasksResult.error || subjectsResult.error) {
-      setScreenError(
-        sessionsResult.error?.message ??
-          tasksResult.error?.message ??
-          subjectsResult.error?.message ??
-          'Could not load stats.',
-      );
-      setIsLoading(false);
-      return;
-    }
+      setFocusSessions((sessionsResult.data ?? []) as FocusSessionRow[]);
+      setTasks((tasksResult.data ?? []) as TaskRow[]);
+      setSubjects((subjectsResult.data ?? []) as SubjectRow[]);
+    },
+    [userId],
+  );
 
-    setFocusSessions((sessionsResult.data ?? []) as FocusSessionRow[]);
-    setTasks((tasksResult.data ?? []) as TaskRow[]);
-    setSubjects((subjectsResult.data ?? []) as SubjectRow[]);
-    setIsLoading(false);
-  }, [userId]);
+  useFocusRefresh(fetchStats);
 
-  useEffect(() => {
-    fetchStats();
-  }, [fetchStats]);
+  const lastSevenDays = useMemo(() => {
+    return Array.from({ length: 7 }, (_, index) => {
+      const date = addDays(new Date(), index - 6);
+      const minutes = focusSessions
+        .filter((focusSession) => isSameLocalDay(new Date(focusSession.started_at), date))
+        .reduce((sum, focusSession) => sum + focusSession.duration_minutes, 0);
 
-  const completedFocusSessions = useMemo(
-    () =>
-      focusSessions.filter(
-        (focusSession) => focusSession.completed && focusSession.session_type === 'focus',
-      ),
+      return { isToday: index === 6, label: weekdayLabels[date.getDay()], minutes };
+    });
+  }, [focusSessions]);
+
+  const weekMinutes = lastSevenDays.reduce((sum, day) => sum + day.minutes, 0);
+  const todayMinutes = lastSevenDays[6].minutes;
+  const maxMinutes = Math.max(timerPreferences.dailyGoalMinutes, ...lastSevenDays.map((day) => day.minutes), 1);
+  const goalLinePercent = (timerPreferences.dailyGoalMinutes / maxMinutes) * 100;
+  const totalMinutes = focusSessions.reduce((sum, focusSession) => sum + focusSession.duration_minutes, 0);
+  const streak = useMemo(
+    () => calculateStreak(focusSessions.map((focusSession) => new Date(focusSession.started_at))),
     [focusSessions],
   );
-
-  const todayFocusMinutes = useMemo(() => {
-    const now = new Date();
-
-    return completedFocusSessions
-      .filter((focusSession) => isSameLocalDay(new Date(focusSession.started_at), now))
-      .reduce((sum, focusSession) => sum + focusSession.duration_minutes, 0);
-  }, [completedFocusSessions]);
-
-  const completedPomodoros = tasks.reduce(
-    (sum, task) => sum + (task.completed_pomodoros ?? 0),
-    0,
-  );
-  const pendingTasks = tasks.filter((task) => task.status !== 'complete').length;
   const completedTasks = tasks.filter((task) => task.status === 'complete').length;
-  const totalFocusMinutes = completedFocusSessions.reduce(
-    (sum, focusSession) => sum + focusSession.duration_minutes,
-    0,
-  );
+  const completionRate = tasks.length ? completedTasks / tasks.length : 0;
 
-  const weeklyFocus = useMemo(() => buildWeeklyFocus(completedFocusSessions), [completedFocusSessions]);
-  const maxMinutes = Math.max(...weeklyFocus.map((item) => item.minutes), 0);
-  const subjectStudyTime = useMemo(
-    () => buildSubjectStudyTime(completedFocusSessions, subjects, tasks),
-    [completedFocusSessions, subjects, tasks],
-  );
-  const maxSubjectMinutes = Math.max(...subjectStudyTime.map((item) => item.minutes), 0);
+  const subjectBreakdown = useMemo(() => {
+    const subjectById = new Map(subjects.map((subject) => [subject.id, subject]));
+    const taskById = new Map(tasks.map((task) => [task.id, task]));
+    const totals = new Map<string, { color: string; minutes: number; name: string }>();
+
+    focusSessions.forEach((focusSession) => {
+      const task = focusSession.task_id ? taskById.get(focusSession.task_id) : undefined;
+      const subject = subjectById.get(focusSession.subject_id ?? task?.subject_id ?? '');
+      const name = subject?.name ?? task?.subject ?? 'Unassigned';
+      const key = subject?.id ?? name.toLowerCase();
+      const current = totals.get(key) ?? { color: subject?.color ?? colors.subtle, minutes: 0, name };
+
+      totals.set(key, { ...current, minutes: current.minutes + focusSession.duration_minutes });
+    });
+
+    return Array.from(totals.entries())
+      .map(([key, value]) => ({ key, ...value }))
+      .sort((first, second) => second.minutes - first.minutes);
+  }, [colors.subtle, focusSessions, subjects, tasks]);
 
   return (
-    <SafeAreaView style={[styles.safeArea, { backgroundColor: colors.background }]}>
-      <ScrollView contentContainerStyle={styles.container} showsVerticalScrollIndicator={false}>
-        <View style={styles.header}>
-          <View>
-            <Text style={[styles.title, { color: colors.text }]}>Stats</Text>
-            <Text style={[styles.subtitle, { color: colors.muted }]}>A quick view of effort, rhythm, and balance.</Text>
-          </View>
-          <Pressable onPress={fetchStats} style={[styles.refreshButton, { backgroundColor: colors.elevated }]}>
-            <MaterialIcons name="refresh" size={22} color={colors.primary} />
-          </Pressable>
-        </View>
+    <Screen onRefresh={() => fetchStats({ silent: true })}>
+      <ScreenHeader subtitle="Effort, rhythm and balance at a glance." title="Stats" />
 
-        {screenError ? (
-          <View style={[styles.errorCard, { backgroundColor: colors.dangerSoft, borderColor: colors.danger }]}>
-            <MaterialIcons name="error-outline" size={22} color={colors.danger} />
-            <Text style={[styles.errorText, { color: colors.danger }]}>{screenError}</Text>
-            <Pressable onPress={fetchStats} style={[styles.retryButton, { backgroundColor: colors.card }]}>
-              <Text style={[styles.retryButtonText, { color: colors.danger }]}>Retry</Text>
-            </Pressable>
-          </View>
-        ) : null}
+      {screenError ? <Banner actionLabel="Retry" message={screenError} onAction={() => fetchStats()} /> : null}
 
-        {isLoading ? (
-          <View style={[styles.loadingCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
-            <ActivityIndicator color={colors.primary} />
-            <Text style={[styles.loadingText, { color: colors.muted }]}>Loading your stats...</Text>
+      {isLoading ? (
+        <LoadingState text="Crunching your numbers…" />
+      ) : (
+        <>
+          <View style={styles.grid}>
+            <StatTile icon="today" label="Today" value={formatMinutes(todayMinutes)} />
+            <StatTile icon="date-range" label="Last 7 days" tint={colors.accent} value={formatMinutes(weekMinutes)} />
           </View>
-        ) : (
-          <>
-            <View style={styles.summaryRow}>
-              <View style={[styles.summaryCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
-                <Text style={[styles.summaryValue, { color: colors.text }]}>{todayFocusMinutes}</Text>
-                <Text style={[styles.summaryLabel, { color: colors.muted }]}>Today min</Text>
-              </View>
-              <View style={[styles.summaryCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
-                <Text style={[styles.summaryValue, { color: colors.text }]}>{completedPomodoros}</Text>
-                <Text style={[styles.summaryLabel, { color: colors.muted }]}>Pomodoros</Text>
-              </View>
-              <View style={[styles.summaryCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
-                <Text style={[styles.summaryValue, { color: colors.text }]}>{pendingTasks}</Text>
-                <Text style={[styles.summaryLabel, { color: colors.muted }]}>Pending</Text>
-              </View>
+          <View style={styles.grid}>
+            <StatTile
+              icon="local-fire-department"
+              label="Day streak"
+              tint={colors.warning}
+              value={streak}
+            />
+            <StatTile icon="timer" label="Sessions" tint={colors.primary} value={focusSessions.length} />
+            <StatTile icon="all-inclusive" label="All time" tint={colors.success} value={formatMinutes(totalMinutes)} />
+          </View>
+
+          <SectionHeader title="Last 7 days" />
+          <Card>
+            <View style={styles.chartHeader}>
+              <Text style={[styles.chartTotal, { color: colors.text }]}>{formatMinutes(weekMinutes)}</Text>
+              <Text style={[styles.chartMeta, { color: colors.muted }]}>
+                avg {formatMinutes(Math.round(weekMinutes / 7))}/day · goal {timerPreferences.dailyGoalMinutes}m
+              </Text>
             </View>
-
-            <View style={styles.summaryRowTight}>
-              <View style={[styles.wideSummaryCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
-                <Text style={[styles.summaryValue, { color: colors.text }]}>{completedTasks}</Text>
-                <Text style={[styles.summaryLabel, { color: colors.muted }]}>Completed tasks</Text>
-              </View>
-              <View style={[styles.wideSummaryCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
-                <Text style={[styles.summaryValue, { color: colors.text }]}>{formatHours(totalFocusMinutes)}</Text>
-                <Text style={[styles.summaryLabel, { color: colors.muted }]}>Total focus</Text>
-              </View>
-            </View>
-
-            <View style={[styles.chartCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
-              <View style={styles.cardHeader}>
-                <Text style={[styles.sectionTitle, { color: colors.text }]}>Weekly focus</Text>
-                <Text style={[styles.cardMeta, { color: colors.primary }]}>{totalFocusMinutes} min total</Text>
-              </View>
-              <View style={styles.barChart}>
-                {weeklyFocus.map((item) => (
-                  <View key={item.day} style={styles.barColumn}>
-                    <View style={[styles.barTrack, { backgroundColor: colors.elevated }]}>
-                      <View
-                        style={[
-                          styles.barFill,
-                          { backgroundColor: colors.primary, height: `${maxMinutes ? (item.minutes / maxMinutes) * 100 : 0}%` },
-                        ]}
-                      />
-                    </View>
-                    <Text style={[styles.barLabel, { color: colors.muted }]}>{item.day}</Text>
+            <View style={styles.chart}>
+              <View
+                pointerEvents="none"
+                style={[styles.goalLine, { borderColor: colors.warning, bottom: `${goalLinePercent}%` }]}
+              />
+              {lastSevenDays.map((day, index) => (
+                <View key={`${day.label}-${index}`} style={styles.barColumn}>
+                  <Text style={[styles.barValue, { color: day.minutes ? colors.text : 'transparent' }]}>
+                    {day.minutes}
+                  </Text>
+                  <View style={styles.barTrack}>
+                    <View
+                      style={[
+                        styles.barFill,
+                        {
+                          backgroundColor: day.isToday ? colors.primary : `${colors.primary}66`,
+                          height: `${(day.minutes / maxMinutes) * 100}%`,
+                        },
+                      ]}
+                    />
                   </View>
-                ))}
-              </View>
+                  <Text
+                    style={[
+                      styles.barLabel,
+                      { color: day.isToday ? colors.primary : colors.muted },
+                      day.isToday && styles.barLabelToday,
+                    ]}>
+                    {day.isToday ? 'Today' : day.label}
+                  </Text>
+                </View>
+              ))}
             </View>
+          </Card>
 
-            <Text style={[styles.sectionTitle, { color: colors.text }]}>Subject balance</Text>
-            {subjectStudyTime.length === 0 ? (
-              <View style={[styles.emptyCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
-                <MaterialIcons name="bar-chart" size={30} color={colors.muted} />
-                <Text style={[styles.emptyTitle, { color: colors.text }]}>No subject time yet</Text>
-                <Text style={[styles.emptyText, { color: colors.muted }]}>
-                  Complete focus sessions with a subject or task to see this fill in.
-                </Text>
-              </View>
-            ) : (
-              subjectStudyTime.map((subject) => {
-                const percent = maxSubjectMinutes ? (subject.minutes / maxSubjectMinutes) * 100 : 0;
+          <SectionHeader title="Tasks" />
+          <Card>
+            <View style={styles.taskRow}>
+              <Text style={[styles.taskValue, { color: colors.text }]}>{Math.round(completionRate * 100)}%</Text>
+              <Text style={[styles.taskMeta, { color: colors.muted }]}>
+                {completedTasks} of {tasks.length} tasks completed
+              </Text>
+            </View>
+            <ProgressBar color={colors.success} progress={completionRate} />
+          </Card>
+
+          <SectionHeader title="Subject balance" />
+          {subjectBreakdown.length === 0 ? (
+            <EmptyState
+              icon="pie-chart-outline"
+              text="Pick a task or subject on the Focus tab before you start the timer to see this fill in."
+              title="No subject time yet"
+            />
+          ) : (
+            <Card style={styles.balanceCard}>
+              {subjectBreakdown.map((subject) => {
+                const share = totalMinutes ? subject.minutes / totalMinutes : 0;
 
                 return (
-                  <View key={subject.id} style={[styles.balanceRow, { backgroundColor: colors.card, borderColor: colors.border }]}>
+                  <View key={subject.key} style={styles.balanceRow}>
                     <View style={styles.balanceTop}>
-                      <Text style={[styles.balanceName, { color: colors.text }]}>{subject.name}</Text>
-                      <Text style={[styles.balanceValue, { color: colors.muted }]}>{subject.minutes} min</Text>
+                      <View style={[styles.balanceDot, { backgroundColor: subject.color }]} />
+                      <Text numberOfLines={1} style={[styles.balanceName, { color: colors.text }]}>
+                        {subject.name}
+                      </Text>
+                      <Text style={[styles.balanceValue, { color: colors.muted }]}>
+                        {formatMinutes(subject.minutes)} · {Math.round(share * 100)}%
+                      </Text>
                     </View>
-                    <View style={[styles.progressTrack, { backgroundColor: colors.elevated }]}>
-                      <View
-                        style={[
-                          styles.progressFill,
-                          { backgroundColor: subject.color, width: `${Math.max(percent, 4)}%` },
-                        ]}
-                      />
-                    </View>
+                    <ProgressBar color={subject.color} progress={share} />
                   </View>
                 );
-              })
-            )}
-          </>
-        )}
-      </ScrollView>
-    </SafeAreaView>
-  );
-}
-
-function buildWeeklyFocus(sessions: FocusSessionRow[]) {
-  const now = new Date();
-  const startOfWeek = new Date(now);
-  startOfWeek.setHours(0, 0, 0, 0);
-  startOfWeek.setDate(now.getDate() - now.getDay());
-
-  return Array.from({ length: 7 }, (_, index) => {
-    const date = new Date(startOfWeek);
-    date.setDate(startOfWeek.getDate() + index);
-
-    const minutes = sessions
-      .filter((focusSession) => isSameLocalDay(new Date(focusSession.started_at), date))
-      .reduce((sum, focusSession) => sum + focusSession.duration_minutes, 0);
-
-    return {
-      day: weekdayLabels[date.getDay()],
-      minutes,
-    };
-  });
-}
-
-function buildSubjectStudyTime(
-  sessions: FocusSessionRow[],
-  subjects: SubjectRow[],
-  tasks: TaskRow[],
-) {
-  const subjectById = new Map(subjects.map((subject) => [subject.id, subject]));
-  const taskById = new Map(tasks.map((task) => [task.id, task]));
-  const studyTime = new Map<string, { color: string; id: string; minutes: number; name: string }>();
-
-  sessions.forEach((focusSession) => {
-    const task = focusSession.task_id ? taskById.get(focusSession.task_id) : undefined;
-    const subjectId = focusSession.subject_id ?? task?.subject_id ?? null;
-    const subject = subjectId ? subjectById.get(subjectId) : undefined;
-    const fallbackName = task?.subject;
-    const key = subject?.id ?? fallbackName;
-
-    if (!key) {
-      return;
-    }
-
-    const currentValue = studyTime.get(key) ?? {
-      color: subject?.color ?? '#2563EB',
-      id: key,
-      minutes: 0,
-      name: subject?.name ?? fallbackName ?? 'Unassigned',
-    };
-
-    studyTime.set(key, {
-      ...currentValue,
-      minutes: currentValue.minutes + focusSession.duration_minutes,
-    });
-  });
-
-  return Array.from(studyTime.values()).sort((a, b) => b.minutes - a.minutes);
-}
-
-function formatHours(minutes: number) {
-  if (minutes < 60) {
-    return `${minutes}m`;
-  }
-
-  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
-}
-
-function isSameLocalDay(firstDate: Date, secondDate: Date) {
-  return (
-    firstDate.getFullYear() === secondDate.getFullYear() &&
-    firstDate.getMonth() === secondDate.getMonth() &&
-    firstDate.getDate() === secondDate.getDate()
+              })}
+            </Card>
+          )}
+        </>
+      )}
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  safeArea: {
-    flex: 1,
-    backgroundColor: '#F8FAFC',
-  },
-  container: {
-    padding: 20,
-    paddingBottom: 100,
-  },
-  header: {
-    alignItems: 'center',
+  grid: {
     flexDirection: 'row',
+    gap: 10,
+    marginBottom: 10,
+  },
+  chartHeader: {
+    alignItems: 'baseline',
+    flexDirection: 'row',
+    gap: spacing.sm,
     justifyContent: 'space-between',
   },
-  title: {
-    color: '#0F172A',
-    fontSize: 32,
+  chartTotal: {
+    fontSize: 24,
     fontWeight: '800',
   },
-  subtitle: {
-    color: '#64748B',
-    fontSize: 15,
-    lineHeight: 22,
-    marginTop: 8,
-  },
-  refreshButton: {
-    alignItems: 'center',
-    backgroundColor: '#EFF6FF',
-    borderRadius: 8,
-    height: 44,
-    justifyContent: 'center',
-    width: 44,
-  },
-  loadingCard: {
-    alignItems: 'center',
-    backgroundColor: '#FFFFFF',
-    borderColor: '#E2E8F0',
-    borderRadius: 8,
-    borderWidth: 1,
-    flexDirection: 'row',
-    gap: 10,
-    justifyContent: 'center',
-    marginTop: 22,
-    padding: 18,
-  },
-  loadingText: {
-    color: '#64748B',
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  errorCard: {
-    alignItems: 'center',
-    backgroundColor: '#FEF2F2',
-    borderColor: '#FECACA',
-    borderRadius: 8,
-    borderWidth: 1,
-    flexDirection: 'row',
-    gap: 10,
-    marginTop: 18,
-    padding: 14,
-  },
-  errorText: {
-    color: '#B91C1C',
-    flex: 1,
-    fontSize: 13,
-    fontWeight: '700',
-    lineHeight: 18,
-  },
-  retryButton: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-  },
-  retryButtonText: {
-    color: '#DC2626',
+  chartMeta: {
     fontSize: 12,
-    fontWeight: '900',
+    fontWeight: '500',
   },
-  summaryRow: {
+  // Margins (not padding) leave room for the value and day labels, so the
+  // goal line and the bars measure their height against the same box.
+  chart: {
     flexDirection: 'row',
-    gap: 10,
-    marginTop: 22,
+    gap: spacing.sm,
+    height: 140,
+    marginBottom: 22,
+    marginTop: spacing.lg + 18,
   },
-  summaryRowTight: {
-    flexDirection: 'row',
-    gap: 10,
-    marginTop: 10,
-  },
-  summaryCard: {
-    backgroundColor: '#FFFFFF',
-    borderColor: '#E2E8F0',
-    borderRadius: 8,
-    borderWidth: 1,
-    flex: 1,
-    padding: 14,
-  },
-  wideSummaryCard: {
-    backgroundColor: '#FFFFFF',
-    borderColor: '#E2E8F0',
-    borderRadius: 8,
-    borderWidth: 1,
-    flex: 1,
-    padding: 14,
-  },
-  summaryValue: {
-    color: '#0F172A',
-    fontSize: 22,
-    fontWeight: '900',
-  },
-  summaryLabel: {
-    color: '#64748B',
-    fontSize: 12,
-    fontWeight: '700',
-    marginTop: 5,
-  },
-  chartCard: {
-    backgroundColor: '#FFFFFF',
-    borderColor: '#E2E8F0',
-    borderRadius: 8,
-    borderWidth: 1,
-    marginBottom: 24,
-    marginTop: 16,
-    padding: 16,
-  },
-  cardHeader: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-  },
-  sectionTitle: {
-    color: '#0F172A',
-    fontSize: 20,
-    fontWeight: '800',
-  },
-  cardMeta: {
-    color: '#2563EB',
-    fontSize: 13,
-    fontWeight: '800',
-  },
-  barChart: {
-    alignItems: 'flex-end',
-    flexDirection: 'row',
-    gap: 10,
-    height: 190,
-    marginTop: 18,
+  goalLine: {
+    borderStyle: 'dashed',
+    borderTopWidth: 1,
+    left: 0,
+    position: 'absolute',
+    right: 0,
   },
   barColumn: {
     alignItems: 'center',
     flex: 1,
-    height: '100%',
-    justifyContent: 'flex-end',
+  },
+  barValue: {
+    fontSize: 10,
+    fontVariant: ['tabular-nums'],
+    fontWeight: '600',
+    marginBottom: 4,
+    position: 'absolute',
+    top: -16,
   },
   barTrack: {
-    backgroundColor: '#E2E8F0',
-    borderRadius: 999,
     flex: 1,
     justifyContent: 'flex-end',
-    overflow: 'hidden',
-    width: '100%',
+    width: '70%',
   },
   barFill: {
-    backgroundColor: '#2563EB',
-    borderRadius: 999,
-    minHeight: 4,
+    borderRadius: radius.sm / 2,
+    minHeight: 3,
     width: '100%',
   },
   barLabel: {
-    color: '#64748B',
-    fontSize: 12,
+    bottom: -20,
+    fontSize: 11,
+    fontWeight: '500',
+    position: 'absolute',
+  },
+  barLabelToday: {
     fontWeight: '800',
-    marginTop: 8,
   },
-  emptyCard: {
-    alignItems: 'center',
-    backgroundColor: '#FFFFFF',
-    borderColor: '#E2E8F0',
-    borderRadius: 8,
-    borderWidth: 1,
-    marginTop: 12,
-    padding: 28,
+  taskRow: {
+    alignItems: 'baseline',
+    flexDirection: 'row',
+    gap: spacing.sm,
+    marginBottom: spacing.md,
   },
-  emptyTitle: {
-    color: '#0F172A',
-    fontSize: 18,
-    fontWeight: '900',
-    marginTop: 12,
+  taskValue: {
+    fontSize: 24,
+    fontWeight: '800',
   },
-  emptyText: {
-    color: '#64748B',
-    fontSize: 14,
-    lineHeight: 20,
-    marginTop: 5,
-    textAlign: 'center',
+  taskMeta: {
+    fontSize: 13,
+  },
+  balanceCard: {
+    gap: spacing.lg,
   },
   balanceRow: {
-    backgroundColor: '#FFFFFF',
-    borderColor: '#E2E8F0',
-    borderRadius: 8,
-    borderWidth: 1,
-    marginTop: 12,
-    padding: 14,
+    gap: spacing.sm,
   },
   balanceTop: {
     alignItems: 'center',
     flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginBottom: 10,
+    gap: spacing.sm,
+  },
+  balanceDot: {
+    borderRadius: 5,
+    height: 10,
+    width: 10,
   },
   balanceName: {
-    color: '#0F172A',
     flex: 1,
-    fontSize: 15,
-    fontWeight: '800',
-    paddingRight: 12,
+    fontSize: 14,
+    fontWeight: '600',
   },
   balanceValue: {
-    color: '#64748B',
     fontSize: 13,
-    fontWeight: '700',
-  },
-  progressTrack: {
-    backgroundColor: '#E2E8F0',
-    borderRadius: 999,
-    height: 8,
-    overflow: 'hidden',
-  },
-  progressFill: {
-    borderRadius: 999,
-    height: '100%',
+    fontVariant: ['tabular-nums'],
   },
 });

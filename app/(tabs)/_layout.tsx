@@ -4,8 +4,17 @@ import React from 'react';
 
 import { AuthLoadingScreen } from '@/components/auth-loading-screen';
 import { HapticTab } from '@/components/haptic-tab';
+import { IconName } from '@/components/ui/primitives';
 import { useAuth } from '@/contexts/auth-context';
 import { usePreferences } from '@/contexts/preferences-context';
+
+function tabIcon(name: IconName) {
+  function TabIcon({ color }: { color: string }) {
+    return <MaterialIcons color={color} name={name} size={24} />;
+  }
+
+  return TabIcon;
+}
 
 export default function TabLayout() {
   const { isLoading, session } = useAuth();
@@ -22,72 +31,28 @@ export default function TabLayout() {
   return (
     <Tabs
       screenOptions={{
-        tabBarActiveTintColor: colors.primary,
-        tabBarInactiveTintColor: colors.muted,
         headerShown: false,
+        sceneStyle: { backgroundColor: colors.background },
+        tabBarActiveTintColor: colors.primary,
         tabBarButton: HapticTab,
+        tabBarInactiveTintColor: colors.subtle,
         tabBarLabelStyle: {
           fontSize: 11,
-          fontWeight: '800',
+          fontWeight: '600',
         },
         tabBarStyle: {
           backgroundColor: colors.card,
           borderTopColor: colors.border,
-          borderTopWidth: 1,
-          height: 70,
-          paddingBottom: 10,
-          paddingTop: 8,
+          elevation: 0,
         },
       }}>
-      <Tabs.Screen
-        name="index"
-        options={{
-          title: 'Home',
-          tabBarIcon: ({ color }) => <MaterialIcons size={24} name="home" color={color} />,
-        }}
-      />
-      <Tabs.Screen
-        name="tasks"
-        options={{
-          title: 'Tasks',
-          tabBarIcon: ({ color }) => <MaterialIcons size={24} name="check-circle" color={color} />,
-        }}
-      />
-      <Tabs.Screen
-        name="timer"
-        options={{
-          title: 'Timer',
-          tabBarIcon: ({ color }) => <MaterialIcons size={24} name="timer" color={color} />,
-        }}
-      />
-      <Tabs.Screen
-        name="planner"
-        options={{
-          title: 'Planner',
-          tabBarIcon: ({ color }) => <MaterialIcons size={24} name="event-note" color={color} />,
-        }}
-      />
-      <Tabs.Screen
-        name="stats"
-        options={{
-          title: 'Stats',
-          tabBarIcon: ({ color }) => <MaterialIcons size={24} name="bar-chart" color={color} />,
-        }}
-      />
-      <Tabs.Screen
-        name="settings"
-        options={{
-          title: 'Settings',
-          tabBarIcon: ({ color }) => <MaterialIcons size={24} name="settings" color={color} />,
-        }}
-      />
-      <Tabs.Screen
-        name="subjects"
-        options={{
-          href: null,
-          title: 'Subjects',
-        }}
-      />
+      <Tabs.Screen name="index" options={{ tabBarIcon: tabIcon('home'), title: 'Home' }} />
+      <Tabs.Screen name="tasks" options={{ tabBarIcon: tabIcon('check-circle'), title: 'Tasks' }} />
+      <Tabs.Screen name="timer" options={{ tabBarIcon: tabIcon('timer'), title: 'Focus' }} />
+      <Tabs.Screen name="planner" options={{ tabBarIcon: tabIcon('event-note'), title: 'Planner' }} />
+      <Tabs.Screen name="stats" options={{ tabBarIcon: tabIcon('insights'), title: 'Stats' }} />
+      <Tabs.Screen name="settings" options={{ tabBarIcon: tabIcon('settings'), title: 'Settings' }} />
+      <Tabs.Screen name="subjects" options={{ href: null, title: 'Subjects' }} />
     </Tabs>
   );
 }

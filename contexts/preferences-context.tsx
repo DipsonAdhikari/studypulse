@@ -2,18 +2,19 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createContext, PropsWithChildren, useContext, useEffect, useMemo, useState } from 'react';
 import { useColorScheme } from 'react-native';
 
-import { AppColorScheme, appTheme } from '@/constants/app-theme';
+import { AppColors, AppColorScheme, appTheme } from '@/constants/app-theme';
 
 export type ThemePreference = 'dark' | 'light' | 'system';
 
-type TimerPreferences = {
+export type TimerPreferences = {
+  dailyGoalMinutes: number;
   focusMinutes: number;
   longBreakMinutes: number;
   shortBreakMinutes: number;
 };
 
 type PreferencesContextValue = {
-  colors: (typeof appTheme)[AppColorScheme];
+  colors: AppColors;
   isLoadingPreferences: boolean;
   resolvedColorScheme: AppColorScheme;
   setThemePreference: (themePreference: ThemePreference) => Promise<void>;
@@ -24,6 +25,7 @@ type PreferencesContextValue = {
 
 const PREFERENCES_KEY = 'studypulse.preferences';
 const defaultTimerPreferences: TimerPreferences = {
+  dailyGoalMinutes: 120,
   focusMinutes: 25,
   longBreakMinutes: 15,
   shortBreakMinutes: 5,
@@ -105,6 +107,7 @@ export function PreferencesProvider({ children }: PropsWithChildren) {
       timerPreferences,
       async updateTimerPreferences(nextTimerPreferences) {
         const normalizedPreferences = {
+          dailyGoalMinutes: Math.max(5, Math.round(nextTimerPreferences.dailyGoalMinutes)),
           focusMinutes: Math.max(1, Math.round(nextTimerPreferences.focusMinutes)),
           longBreakMinutes: Math.max(1, Math.round(nextTimerPreferences.longBreakMinutes)),
           shortBreakMinutes: Math.max(1, Math.round(nextTimerPreferences.shortBreakMinutes)),

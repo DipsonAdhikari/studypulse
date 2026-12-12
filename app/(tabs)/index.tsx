@@ -1,12 +1,37 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
-import { router } from 'expo-router';
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { Href, router } from 'expo-router';
+import { useCallback, useMemo, useState } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { ProgressRing } from '@/components/ui/progress-ring';
+import {
+  Badge,
+  Banner,
+  Card,
+  EmptyState,
+  IconName,
+  SectionHeader,
+  StatTile,
+} from '@/components/ui/primitives';
+import { Screen } from '@/components/ui/screen';
+import { radius, spacing } from '@/constants/app-theme';
 import { useAuth } from '@/contexts/auth-context';
 import { usePreferences } from '@/contexts/preferences-context';
 import { useProfile } from '@/contexts/profile-context';
+import { LoadOptions, useFocusRefresh } from '@/hooks/use-focus-refresh';
+import {
+  addDays,
+  calculateStreak,
+  daysUntil,
+  formatCountdown,
+  formatLongDate,
+  formatRelativeDate,
+  formatTimeRange,
+  getGreeting,
+  isSameLocalDay,
+  todayKey,
+  weekdayLabels,
+} from '@/lib/date';
 import { supabase } from '@/lib/supabase';
 
 type TaskRow = {
@@ -19,14 +44,11 @@ type TaskRow = {
 };
 
 type FocusSessionRow = {
-  completed: boolean;
   duration_minutes: number;
-  session_type: string;
   started_at: string;
 };
 
 type ScheduleBlockRow = {
-  category: string;
   end_time: string | null;
   id: string;
   scheduled_date: string;
@@ -39,28 +61,21 @@ type RoutineRow = {
   days_of_week: string[] | null;
   end_time: string | null;
   id: string;
-  is_active: boolean;
   repeat_type: 'daily' | 'none' | 'weekly';
   start_time: string | null;
   title: string;
 };
 
-type RoutineCompletionRow = {
-  routine_id: string;
-};
-
 type SubjectRow = {
+  color: string | null;
   exam_date: string | null;
   id: string;
   name: string;
 };
 
-const weekdayOptions = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-const todayKey = toDateKey(new Date());
-
 export default function HomeScreen() {
   const { session } = useAuth();
-  const { colors } = usePreferences();
+  const { colors, timerPreferences } = usePreferences();
   const { fullName } = useProfile();
   const userId = session?.user.id;
   const email = session?.user.email ?? '';
@@ -70,638 +85,548 @@ export default function HomeScreen() {
   const [scheduleBlocks, setScheduleBlocks] = useState<ScheduleBlockRow[]>([]);
   const [routines, setRoutines] = useState<RoutineRow[]>([]);
   const [routineCompletions, setRoutineCompletions] = useState<Set<string>>(new Set());
-  const [subjects, setSubjects] = useState<SubjectRow[]>([]);
+  const [exams, setExams] = useState<SubjectRow[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [screenError, setScreenError] = useState('');
 
-  const loadHomeData = useCallback(async () => {
-    if (!userId) {
+  const loadHomeData = useCallback(
+    async (options?: LoadOptions) => {
+      if (!userId) {
+        setIsLoading(false);
+        return;
+      }
+
+      if (!options?.silent) {
+        setIsLoading(true);
+      }
+
+      setScreenError('');
+      const today = todayKey();
+      const since = addDays(new Date(), -90).toISOString();
+
+      const [tasksResult, sessionsResult, scheduleResult, routinesResult, completionsResult, subjectsResult] =
+        await Promise.all([
+          supabase
+            .from('tasks')
+            .select('id,title,subject,priority,status,due_date')
+            .eq('user_id', userId)
+            .neq('status', 'complete')
+            .order('due_date', { ascending: true }),
+          supabase
+            .from('focus_sessions')
+            .select('duration_minutes,started_at')
+            .eq('user_id', userId)
+            .eq('completed', true)
+            .eq('session_type', 'focus')
+            .gte('started_at', since),
+          supabase
+            .from('schedule_blocks')
+            .select('id,title,scheduled_date,start_time,end_time,status')
+            .eq('user_id', userId)
+            .eq('scheduled_date', today)
+            .order('start_time', { ascending: true }),
+          supabase
+            .from('routines')
+            .select('id,title,start_time,end_time,repeat_type,days_of_week')
+            .eq('user_id', userId)
+            .eq('is_active', true)
+            .order('start_time', { ascending: true }),
+          supabase
+            .from('routine_completions')
+            .select('routine_id')
+            .eq('user_id', userId)
+            .eq('completion_date', today),
+          supabase
+            .from('subjects')
+            .select('id,name,color,exam_date')
+            .eq('user_id', userId)
+            .gte('exam_date', today)
+            .order('exam_date', { ascending: true })
+            .limit(3),
+        ]);
+
+      const error =
+        tasksResult.error ??
+        sessionsResult.error ??
+        scheduleResult.error ??
+        routinesResult.error ??
+        completionsResult.error ??
+        subjectsResult.error;
+
       setIsLoading(false);
-      return;
-    }
 
-    setIsLoading(true);
-    setScreenError('');
+      if (error) {
+        setScreenError(`${error.message}. If this mentions a missing table or column, run the SQL files in supabase/.`);
+        return;
+      }
 
-    const [tasksResult, sessionsResult, scheduleResult, routinesResult, completionsResult, subjectsResult] =
-      await Promise.all([
-      supabase
-        .from('tasks')
-        .select('id,title,subject,priority,status,due_date')
-        .eq('user_id', userId)
-        .order('due_date', { ascending: true }),
-      supabase
-        .from('focus_sessions')
-        .select('duration_minutes,session_type,started_at,completed')
-        .eq('user_id', userId)
-        .eq('completed', true)
-        .order('started_at', { ascending: false }),
-      supabase
-        .from('schedule_blocks')
-        .select('id,title,scheduled_date,start_time,end_time,category,status')
-        .eq('user_id', userId)
-        .gte('scheduled_date', todayKey)
-        .order('scheduled_date', { ascending: true })
-        .order('start_time', { ascending: true }),
-      supabase
-        .from('routines')
-        .select('id,title,start_time,end_time,repeat_type,days_of_week,is_active')
-        .eq('user_id', userId)
-        .eq('is_active', true)
-        .order('start_time', { ascending: true }),
-      supabase
-        .from('routine_completions')
-        .select('routine_id')
-        .eq('user_id', userId)
-        .eq('completion_date', todayKey),
-      supabase
-        .from('subjects')
-        .select('id,name,exam_date')
-        .eq('user_id', userId)
-        .not('exam_date', 'is', null)
-        .gte('exam_date', todayKey)
-        .order('exam_date', { ascending: true }),
-    ]);
-
-    const error =
-      tasksResult.error ??
-      sessionsResult.error ??
-      scheduleResult.error ??
-      routinesResult.error ??
-      completionsResult.error ??
-      subjectsResult.error;
-
-    if (error) {
-      setScreenError(`${error.message}. If this mentions missing planner tables, run supabase/planner.sql.`);
-      setIsLoading(false);
-      return;
-    }
-
-    setTasks((tasksResult.data ?? []) as TaskRow[]);
-    setFocusSessions((sessionsResult.data ?? []) as FocusSessionRow[]);
-    setScheduleBlocks((scheduleResult.data ?? []) as ScheduleBlockRow[]);
-    setRoutines((routinesResult.data ?? []) as RoutineRow[]);
-    setRoutineCompletions(
-      new Set(((completionsResult.data ?? []) as RoutineCompletionRow[]).map((completion) => completion.routine_id)),
-    );
-    setSubjects((subjectsResult.data ?? []) as SubjectRow[]);
-    setIsLoading(false);
-  }, [userId]);
-
-  useEffect(() => {
-    loadHomeData();
-  }, [loadHomeData]);
-
-  const todaySessions = useMemo(() => {
-    const now = new Date();
-
-    return focusSessions.filter(
-      (focusSession) =>
-        focusSession.session_type === 'focus' &&
-        isSameLocalDay(new Date(focusSession.started_at), now),
-    );
-  }, [focusSessions]);
-
-  const todayFocusMinutes = todaySessions.reduce(
-    (sum, focusSession) => sum + focusSession.duration_minutes,
-    0,
+      setTasks((tasksResult.data ?? []) as TaskRow[]);
+      setFocusSessions((sessionsResult.data ?? []) as FocusSessionRow[]);
+      setScheduleBlocks((scheduleResult.data ?? []) as ScheduleBlockRow[]);
+      setRoutines((routinesResult.data ?? []) as RoutineRow[]);
+      setRoutineCompletions(new Set((completionsResult.data ?? []).map((row) => row.routine_id as string)));
+      setExams((subjectsResult.data ?? []) as SubjectRow[]);
+    },
+    [userId],
   );
-  const pendingTasks = tasks.filter((task) => task.status !== 'complete');
-  const nextTask = pendingTasks[0] ?? null;
-  const todaySchedule = scheduleBlocks.filter((block) => block.scheduled_date === todayKey && block.status === 'planned');
-  const nextScheduleBlock = scheduleBlocks.find((block) => block.status === 'planned') ?? null;
+
+  useFocusRefresh(loadHomeData);
+
+  const todayMinutes = useMemo(() => {
+    const now = new Date();
+    return focusSessions
+      .filter((focusSession) => isSameLocalDay(new Date(focusSession.started_at), now))
+      .reduce((sum, focusSession) => sum + focusSession.duration_minutes, 0);
+  }, [focusSessions]);
+  const todaySessionCount = focusSessions.filter((focusSession) =>
+    isSameLocalDay(new Date(focusSession.started_at), new Date()),
+  ).length;
+  const streak = useMemo(
+    () => calculateStreak(focusSessions.map((focusSession) => new Date(focusSession.started_at))),
+    [focusSessions],
+  );
+  const goal = timerPreferences.dailyGoalMinutes;
+  const goalProgress = goal ? todayMinutes / goal : 0;
+
+  const dueSoonTasks = tasks.filter((task) => {
+    const diff = daysUntil(task.due_date);
+    return diff !== null && diff <= 0;
+  });
+  const upNextTasks = tasks.slice(0, 3);
+  const plannedToday = scheduleBlocks.filter((block) => block.status === 'planned');
+  const nextBlock = plannedToday[0] ?? null;
   const todaysRoutines = routines.filter(shouldShowToday);
+  const doneRoutines = todaysRoutines.filter((routine) => routineCompletions.has(routine.id)).length;
   const nextRoutine = todaysRoutines.find((routine) => !routineCompletions.has(routine.id)) ?? null;
-  const upcomingExam = subjects[0] ?? null;
-  const greeting = getGreeting();
+  const nextExam = exams[0] ?? null;
 
   return (
-    <SafeAreaView style={[styles.safeArea, { backgroundColor: colors.background }]}>
-      <ScrollView contentContainerStyle={styles.container} showsVerticalScrollIndicator={false}>
-        <View style={styles.header}>
-          <View style={styles.headerCopy}>
-            <Text style={[styles.eyebrow, { color: colors.primary }]}>StudyPulse</Text>
-            <Text style={[styles.title, { color: colors.text }]}>
-              {greeting}, {displayName}
-            </Text>
-            <Text style={[styles.dateText, { color: colors.muted }]}>{formatToday()}</Text>
-          </View>
-          <View style={[styles.avatar, { backgroundColor: colors.primarySoft }]}>
-            <Text style={[styles.avatarText, { color: colors.primary }]}>
-              {displayName.charAt(0).toUpperCase()}
-            </Text>
-          </View>
-        </View>
-
-        {screenError ? (
-          <View style={[styles.errorCard, { backgroundColor: colors.dangerSoft, borderColor: colors.danger }]}>
-            <MaterialIcons name="error-outline" size={22} color={colors.danger} />
-            <Text style={[styles.errorText, { color: colors.danger }]}>{screenError}</Text>
-            <Pressable onPress={loadHomeData} style={[styles.retryButton, { backgroundColor: colors.card }]}>
-              <Text style={[styles.retryText, { color: colors.danger }]}>Retry</Text>
-            </Pressable>
-          </View>
-        ) : null}
-
-        <View style={[styles.focusPanel, { backgroundColor: colors.primaryDark }]}>
-          <View style={styles.focusCopy}>
-            <Text style={styles.panelLabel}>Today&apos;s focus</Text>
-            <Text style={styles.panelTitle}>
-              {isLoading ? 'Loading...' : `${todayFocusMinutes} minutes`}
-            </Text>
-            <Text style={styles.panelMeta}>
-              {todaySessions.length} completed Pomodoro{todaySessions.length === 1 ? '' : 's'} today
-            </Text>
-          </View>
-          <View style={styles.timerBadge}>
-            {isLoading ? (
-              <ActivityIndicator color={colors.primary} />
-            ) : (
-              <MaterialIcons name="timer" size={28} color={colors.primary} />
-            )}
-          </View>
-        </View>
-
-        <View style={styles.statsGrid}>
-          <MetricCard label="Pending tasks" value={pendingTasks.length} />
-          <MetricCard label="Today pomos" value={todaySessions.length} />
-          <MetricCard label="Today blocks" value={todaySchedule.length} />
-        </View>
-
-        <View style={[styles.messageCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
-          <MaterialIcons name="auto-awesome" size={22} color={colors.warning} />
-          <Text style={[styles.messageText, { color: colors.text }]}>
-            Small, steady sessions beat last-minute marathons. Pick one task and give it a clean 25.
+    <Screen onRefresh={() => loadHomeData({ silent: true })}>
+      <View style={styles.header}>
+        <View style={styles.headerCopy}>
+          <Text style={[styles.date, { color: colors.muted }]}>{formatLongDate()}</Text>
+          <Text style={[styles.greeting, { color: colors.text }]}>
+            {getGreeting()}, {displayName}
           </Text>
         </View>
+        <Pressable
+          accessibilityLabel="Open settings"
+          accessibilityRole="button"
+          onPress={() => router.navigate('/settings')}
+          style={[styles.avatar, { backgroundColor: colors.primarySoft }]}>
+          <Text style={[styles.avatarText, { color: colors.primaryOnSoft }]}>
+            {displayName.charAt(0).toUpperCase()}
+          </Text>
+        </Pressable>
+      </View>
 
-        <View style={styles.quickGrid}>
-          <QuickAction icon="add-task" label="Add Task" onPress={() => router.push('/tasks')} />
-          <QuickAction icon="event" label="Add Schedule" onPress={() => router.push('/planner')} />
-          <QuickAction icon="checklist" label="Add Routine" onPress={() => router.push('/planner')} />
-          <QuickAction icon="play-circle" label="Start Timer" onPress={() => router.push('/timer')} />
-          <QuickAction icon="menu-book" label="Add Subject" onPress={() => router.push('/subjects')} />
-        </View>
+      {screenError ? (
+        <Banner actionLabel="Retry" message={screenError} onAction={() => loadHomeData()} />
+      ) : null}
 
-        <View style={styles.sectionHeader}>
-          <Text style={[styles.sectionTitle, { color: colors.text }]}>Today Plan</Text>
-          <Pressable onPress={() => router.push('/planner')}>
-            <Text style={[styles.sectionAction, { color: colors.primary }]}>Open planner</Text>
-          </Pressable>
-        </View>
-
-        <View style={[styles.planCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
-          <PlanRow
-            icon="event"
-            label="Next schedule"
-            value={nextScheduleBlock ? `${nextScheduleBlock.title} · ${formatTimeRange(nextScheduleBlock.start_time, nextScheduleBlock.end_time)}` : 'No scheduled block'}
-          />
-          <PlanRow
-            icon="checklist"
-            label="Routine"
-            value={nextRoutine ? `${nextRoutine.title} · ${formatTimeRange(nextRoutine.start_time, nextRoutine.end_time)}` : 'Routine clear for now'}
-          />
-          <PlanRow
-            icon="assignment"
-            label="Task"
-            value={nextTask ? `${nextTask.title} · ${nextTask.due_date || 'No due date'}` : 'No pending task'}
-          />
-        </View>
-
-        {upcomingExam ? (
-          <View style={[styles.deadlineCard, { backgroundColor: colors.warningSoft, borderColor: colors.warning }]}>
-            <MaterialIcons name="school" size={22} color={colors.warning} />
-            <Text style={[styles.deadlineText, { color: colors.text }]}>
-              Upcoming exam: {upcomingExam.name} on {upcomingExam.exam_date}
+      <View style={[styles.hero, { backgroundColor: colors.primary }]}>
+        <ProgressRing
+          color={colors.heroText}
+          progress={goalProgress}
+          size={104}
+          strokeWidth={10}
+          trackColor="rgba(255,255,255,0.22)">
+          <Text style={[styles.heroPercent, { color: colors.heroText }]}>
+            {isLoading ? '–' : `${Math.min(Math.round(goalProgress * 100), 999)}%`}
+          </Text>
+          <Text style={[styles.heroPercentLabel, { color: colors.heroMuted }]}>of goal</Text>
+        </ProgressRing>
+        <View style={styles.heroCopy}>
+          <Text style={[styles.heroLabel, { color: colors.heroMuted }]}>Today&apos;s focus</Text>
+          <Text style={[styles.heroValue, { color: colors.heroText }]}>
+            {todayMinutes}
+            <Text style={[styles.heroUnit, { color: colors.heroMuted }]}> / {goal} min</Text>
+          </Text>
+          <View style={styles.heroMetaRow}>
+            <MaterialIcons color={colors.heroText} name="local-fire-department" size={16} />
+            <Text style={[styles.heroMeta, { color: colors.heroText }]}>
+              {streak > 0 ? `${streak}-day streak` : 'Start a streak today'} · {todaySessionCount} session
+              {todaySessionCount === 1 ? '' : 's'}
             </Text>
           </View>
-        ) : null}
-
-        <View style={styles.sectionHeader}>
-          <Text style={[styles.sectionTitle, { color: colors.text }]}>Up next</Text>
-          <Pressable onPress={() => router.push('/tasks')}>
-            <Text style={[styles.sectionAction, { color: colors.primary }]}>View tasks</Text>
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => router.navigate('/timer')}
+            style={({ pressed }) => [styles.heroButton, pressed && styles.pressed]}>
+            <MaterialIcons color={colors.primary} name="play-arrow" size={20} />
+            <Text style={[styles.heroButtonText, { color: colors.primary }]}>Start focus</Text>
           </Pressable>
         </View>
+      </View>
 
-        {nextTask ? (
-          <View style={[styles.taskCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
-            <View style={[styles.taskIcon, { backgroundColor: colors.iconSoft }]}>
-              <MaterialIcons name="assignment" size={22} color={colors.accent} />
-            </View>
-            <View style={styles.taskCopy}>
-              <Text style={[styles.taskTitle, { color: colors.text }]}>{nextTask.title}</Text>
-              <Text style={[styles.taskMeta, { color: colors.muted }]}>
-                {nextTask.subject} - {nextTask.due_date || 'No due date'}
-              </Text>
-            </View>
-            <Text style={[styles.priority, { color: colors.accent }]}>{nextTask.priority}</Text>
+      <View style={styles.statsRow}>
+        <StatTile icon="assignment" label="Open tasks" value={tasks.length} />
+        <StatTile
+          icon="alarm"
+          label="Due / overdue"
+          tint={dueSoonTasks.length ? colors.danger : colors.success}
+          value={dueSoonTasks.length}
+        />
+        <StatTile
+          icon="checklist"
+          label="Routines"
+          tint={colors.accent}
+          value={`${doneRoutines}/${todaysRoutines.length}`}
+        />
+      </View>
+
+      {nextExam ? (
+        <Card onPress={() => router.push({ params: { id: nextExam.id }, pathname: '/subject/[id]' })} style={styles.examCard}>
+          <View style={[styles.examIcon, { backgroundColor: colors.warningSoft }]}>
+            <MaterialIcons color={colors.warning} name="school" size={22} />
           </View>
-        ) : (
-          <View style={[styles.emptyCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
-            <MaterialIcons name="check-circle" size={28} color={colors.success} />
-            <Text style={[styles.emptyTitle, { color: colors.text }]}>No pending tasks</Text>
-            <Text style={[styles.emptyText, { color: colors.muted }]}>
-              Your board is clear. Add a task when the next assignment lands.
+          <View style={styles.flex}>
+            <Text style={[styles.examTitle, { color: colors.text }]}>{nextExam.name} exam</Text>
+            <Text style={[styles.examMeta, { color: colors.muted }]}>
+              {formatRelativeDate(nextExam.exam_date)} · {formatCountdown(nextExam.exam_date)}
             </Text>
           </View>
-        )}
-      </ScrollView>
-    </SafeAreaView>
+          <MaterialIcons color={colors.subtle} name="chevron-right" size={22} />
+        </Card>
+      ) : null}
+
+      <SectionHeader actionLabel="Planner" onAction={() => router.navigate('/planner')} title="Today" />
+      <Card style={styles.planCard}>
+        <PlanRow
+          href="/planner"
+          icon="event"
+          label="Next block"
+          value={nextBlock ? nextBlock.title : 'Nothing scheduled'}
+          meta={nextBlock ? formatTimeRange(nextBlock.start_time, nextBlock.end_time) : undefined}
+        />
+        <View style={[styles.divider, { backgroundColor: colors.border }]} />
+        <PlanRow
+          href="/planner"
+          icon="checklist"
+          label="Routine"
+          value={nextRoutine ? nextRoutine.title : todaysRoutines.length ? 'All routines done 🎉' : 'No routines today'}
+          meta={nextRoutine ? formatTimeRange(nextRoutine.start_time, nextRoutine.end_time) : undefined}
+        />
+      </Card>
+
+      <View style={styles.quickRow}>
+        <QuickAction href="/tasks" icon="add-task" label="Task" />
+        <QuickAction href="/planner" icon="event" label="Schedule" />
+        <QuickAction href="/subjects" icon="menu-book" label="Subjects" />
+        <QuickAction href="/stats" icon="insights" label="Stats" />
+      </View>
+
+      <SectionHeader actionLabel="All tasks" onAction={() => router.navigate('/tasks')} title="Up next" />
+      {!isLoading && upNextTasks.length === 0 ? (
+        <EmptyState
+          actionLabel="Add task"
+          icon="task-alt"
+          onAction={() => router.navigate('/tasks')}
+          text="Your board is clear. Add the next assignment when it lands."
+          title="No open tasks"
+        />
+      ) : (
+        <View style={styles.taskList}>
+          {upNextTasks.map((task) => {
+            const diff = daysUntil(task.due_date);
+            const overdue = diff !== null && diff < 0;
+
+            return (
+              <Card key={task.id} onPress={() => router.navigate('/tasks')} style={styles.taskCard}>
+                <View style={[styles.priorityBar, { backgroundColor: priorityColor(task.priority, colors) }]} />
+                <View style={styles.flex}>
+                  <Text numberOfLines={1} style={[styles.taskTitle, { color: colors.text }]}>
+                    {task.title}
+                  </Text>
+                  <Text numberOfLines={1} style={[styles.taskMeta, { color: colors.muted }]}>
+                    {task.subject}
+                  </Text>
+                </View>
+                <Badge
+                  color={overdue ? colors.danger : diff === 0 ? colors.warning : colors.muted}
+                  icon="schedule"
+                  label={overdue ? 'Overdue' : formatRelativeDate(task.due_date)}
+                />
+              </Card>
+            );
+          })}
+        </View>
+      )}
+    </Screen>
   );
 }
 
 function PlanRow({
+  href,
   icon,
   label,
+  meta,
   value,
 }: {
-  icon: keyof typeof MaterialIcons.glyphMap;
+  href: Href;
+  icon: IconName;
   label: string;
+  meta?: string;
   value: string;
 }) {
   const { colors } = usePreferences();
 
   return (
-    <View style={styles.planRow}>
-      <View style={[styles.planIcon, { backgroundColor: colors.elevated }]}>
-        <MaterialIcons name={icon} size={19} color={colors.primary} />
+    <Pressable accessibilityRole="button" onPress={() => router.navigate(href)} style={styles.planRow}>
+      <View style={[styles.planIcon, { backgroundColor: colors.primarySoft }]}>
+        <MaterialIcons color={colors.primary} name={icon} size={19} />
       </View>
-      <View style={styles.planCopy}>
+      <View style={styles.flex}>
         <Text style={[styles.planLabel, { color: colors.muted }]}>{label}</Text>
-        <Text style={[styles.planValue, { color: colors.text }]}>{value}</Text>
+        <Text numberOfLines={1} style={[styles.planValue, { color: colors.text }]}>
+          {value}
+        </Text>
       </View>
-    </View>
+      {meta ? <Text style={[styles.planMeta, { color: colors.muted }]}>{meta}</Text> : null}
+    </Pressable>
   );
 }
 
-function MetricCard({ label, value }: { label: string; value: number }) {
-  const { colors } = usePreferences();
-
-  return (
-    <View style={[styles.statCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
-      <Text style={[styles.statValue, { color: colors.text }]}>{value}</Text>
-      <Text style={[styles.statLabel, { color: colors.muted }]}>{label}</Text>
-    </View>
-  );
-}
-
-function QuickAction({
-  icon,
-  label,
-  onPress,
-}: {
-  icon: keyof typeof MaterialIcons.glyphMap;
-  label: string;
-  onPress: () => void;
-}) {
+function QuickAction({ href, icon, label }: { href: Href; icon: IconName; label: string }) {
   const { colors } = usePreferences();
 
   return (
     <Pressable
-      onPress={onPress}
-      style={[styles.quickAction, { backgroundColor: colors.card, borderColor: colors.border }]}>
+      accessibilityRole="button"
+      onPress={() => router.navigate(href)}
+      style={({ pressed }) => [
+        styles.quickAction,
+        { backgroundColor: colors.card, borderColor: colors.border },
+        pressed && styles.pressed,
+      ]}>
       <View style={[styles.quickIcon, { backgroundColor: colors.primarySoft }]}>
-        <MaterialIcons name={icon} size={21} color={colors.primary} />
+        <MaterialIcons color={colors.primary} name={icon} size={20} />
       </View>
       <Text style={[styles.quickText, { color: colors.text }]}>{label}</Text>
     </Pressable>
   );
 }
 
-function getGreeting() {
-  const hour = new Date().getHours();
-
-  if (hour < 12) {
-    return 'Good morning';
+function priorityColor(priority: TaskRow['priority'], colors: ReturnType<typeof usePreferences>['colors']) {
+  if (priority === 'High') {
+    return colors.danger;
   }
 
-  if (hour < 18) {
-    return 'Good afternoon';
+  if (priority === 'Medium') {
+    return colors.warning;
   }
 
-  return 'Good evening';
-}
-
-function isSameLocalDay(firstDate: Date, secondDate: Date) {
-  return (
-    firstDate.getFullYear() === secondDate.getFullYear() &&
-    firstDate.getMonth() === secondDate.getMonth() &&
-    firstDate.getDate() === secondDate.getDate()
-  );
+  return colors.success;
 }
 
 function shouldShowToday(routine: RoutineRow) {
-  const todayLabel = weekdayOptions[new Date().getDay()];
-
-  if (routine.repeat_type === 'daily') {
-    return true;
-  }
-
   if (routine.repeat_type === 'weekly') {
-    return (routine.days_of_week ?? []).includes(todayLabel);
+    return (routine.days_of_week ?? []).includes(weekdayLabels[new Date().getDay()]);
   }
 
-  return routine.repeat_type === 'none';
-}
-
-function trimTime(value: string | null) {
-  return value?.slice(0, 5) ?? '';
-}
-
-function formatTimeRange(start: string | null, end: string | null) {
-  return `${trimTime(start) || '--:--'} - ${trimTime(end) || '--:--'}`;
-}
-
-function toDateKey(date: Date) {
-  const year = date.getFullYear();
-  const month = `${date.getMonth() + 1}`.padStart(2, '0');
-  const day = `${date.getDate()}`.padStart(2, '0');
-
-  return `${year}-${month}-${day}`;
-}
-
-function formatToday() {
-  return new Intl.DateTimeFormat(undefined, {
-    dateStyle: 'full',
-  }).format(new Date());
+  return true;
 }
 
 const styles = StyleSheet.create({
-  safeArea: {
+  flex: {
     flex: 1,
   },
-  container: {
-    padding: 20,
-    paddingBottom: 100,
+  pressed: {
+    opacity: 0.75,
   },
   header: {
     alignItems: 'center',
     flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginBottom: 22,
+    gap: spacing.md,
+    marginBottom: spacing.xl,
   },
   headerCopy: {
     flex: 1,
-    paddingRight: 12,
   },
-  eyebrow: {
+  date: {
     fontSize: 13,
-    fontWeight: '800',
-    letterSpacing: 0,
-    textTransform: 'uppercase',
+    fontWeight: '600',
   },
-  title: {
-    fontSize: 30,
-    fontWeight: '900',
-    lineHeight: 36,
-    marginTop: 4,
-  },
-  dateText: {
-    fontSize: 13,
+  greeting: {
+    fontSize: 26,
     fontWeight: '800',
-    marginTop: 6,
+    letterSpacing: -0.4,
+    marginTop: 2,
   },
   avatar: {
     alignItems: 'center',
-    borderRadius: 8,
-    height: 50,
+    borderRadius: 24,
+    height: 48,
     justifyContent: 'center',
-    width: 50,
+    width: 48,
   },
   avatarText: {
     fontSize: 19,
-    fontWeight: '900',
+    fontWeight: '800',
   },
-  errorCard: {
+  hero: {
     alignItems: 'center',
-    borderRadius: 8,
-    borderWidth: 1,
+    borderRadius: radius.xl,
     flexDirection: 'row',
-    gap: 10,
-    marginBottom: 14,
-    padding: 14,
+    gap: spacing.xl,
+    padding: spacing.xl,
   },
-  errorText: {
+  heroPercent: {
+    fontSize: 22,
+    fontVariant: ['tabular-nums'],
+    fontWeight: '800',
+  },
+  heroPercentLabel: {
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  heroCopy: {
     flex: 1,
-    fontSize: 13,
-    fontWeight: '700',
-    lineHeight: 18,
   },
-  retryButton: {
-    borderRadius: 8,
-    paddingHorizontal: 12,
+  heroLabel: {
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  heroValue: {
+    fontSize: 30,
+    fontVariant: ['tabular-nums'],
+    fontWeight: '800',
+    marginTop: 2,
+  },
+  heroUnit: {
+    fontSize: 15,
+    fontWeight: '600',
+  },
+  heroMetaRow: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: 4,
+    marginTop: 6,
+  },
+  heroMeta: {
+    flexShrink: 1,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  heroButton: {
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    backgroundColor: '#FFFFFF',
+    borderRadius: radius.pill,
+    flexDirection: 'row',
+    gap: 4,
+    marginTop: spacing.md,
+    paddingHorizontal: 14,
     paddingVertical: 8,
   },
-  retryText: {
-    fontSize: 12,
-    fontWeight: '900',
-  },
-  focusPanel: {
-    alignItems: 'center',
-    borderRadius: 8,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginBottom: 16,
-    padding: 20,
-  },
-  focusCopy: {
-    flex: 1,
-    paddingRight: 16,
-  },
-  panelLabel: {
-    color: '#BFDBFE',
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  panelTitle: {
-    color: '#FFFFFF',
-    fontSize: 27,
-    fontWeight: '900',
-    marginTop: 6,
-  },
-  panelMeta: {
-    color: '#DBEAFE',
-    fontSize: 14,
-    marginTop: 6,
-  },
-  timerBadge: {
-    alignItems: 'center',
-    backgroundColor: '#FFFFFF',
-    borderRadius: 8,
-    height: 56,
-    justifyContent: 'center',
-    width: 56,
-  },
-  statsGrid: {
-    flexDirection: 'row',
-    gap: 12,
-    marginBottom: 14,
-  },
-  statCard: {
-    borderRadius: 8,
-    borderWidth: 1,
-    flex: 1,
-    padding: 16,
-  },
-  statValue: {
-    fontSize: 24,
-    fontWeight: '900',
-  },
-  statLabel: {
-    fontSize: 13,
-    fontWeight: '700',
-    marginTop: 4,
-  },
-  messageCard: {
-    alignItems: 'flex-start',
-    borderRadius: 8,
-    borderWidth: 1,
-    flexDirection: 'row',
-    gap: 12,
-    marginBottom: 16,
-    padding: 14,
-  },
-  messageText: {
-    flex: 1,
+  heroButtonText: {
     fontSize: 14,
     fontWeight: '700',
-    lineHeight: 20,
   },
-  quickGrid: {
-    flexWrap: 'wrap',
+  statsRow: {
     flexDirection: 'row',
     gap: 10,
-    marginBottom: 24,
+    marginTop: spacing.md,
+  },
+  examCard: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: spacing.md,
+    marginTop: spacing.md,
+  },
+  examIcon: {
+    alignItems: 'center',
+    borderRadius: radius.md,
+    height: 44,
+    justifyContent: 'center',
+    width: 44,
+  },
+  examTitle: {
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  examMeta: {
+    fontSize: 13,
+    marginTop: 2,
+  },
+  planCard: {
+    paddingVertical: spacing.sm,
+  },
+  planRow: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: spacing.md,
+    paddingVertical: spacing.sm,
+  },
+  planIcon: {
+    alignItems: 'center',
+    borderRadius: radius.sm,
+    height: 38,
+    justifyContent: 'center',
+    width: 38,
+  },
+  planLabel: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  planValue: {
+    fontSize: 15,
+    fontWeight: '600',
+    marginTop: 1,
+  },
+  planMeta: {
+    fontSize: 12,
+    fontVariant: ['tabular-nums'],
+    fontWeight: '600',
+  },
+  divider: {
+    height: StyleSheet.hairlineWidth,
+    marginLeft: 50,
+  },
+  quickRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: spacing.md,
   },
   quickAction: {
     alignItems: 'center',
-    borderRadius: 8,
-    borderWidth: 1,
-    gap: 8,
-    minHeight: 86,
-    justifyContent: 'center',
-    padding: 10,
-    width: '48%',
+    borderRadius: radius.lg,
+    borderWidth: StyleSheet.hairlineWidth,
+    flex: 1,
+    gap: 6,
+    paddingVertical: 14,
   },
   quickIcon: {
     alignItems: 'center',
-    borderRadius: 8,
+    borderRadius: radius.sm,
     height: 36,
     justifyContent: 'center',
     width: 36,
   },
   quickText: {
     fontSize: 12,
-    fontWeight: '900',
-    textAlign: 'center',
+    fontWeight: '600',
   },
-  sectionHeader: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginBottom: 12,
-  },
-  planCard: {
-    borderRadius: 24,
-    borderWidth: 1,
-    gap: 14,
-    marginBottom: 14,
-    padding: 16,
-  },
-  planRow: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    gap: 12,
-  },
-  planIcon: {
-    alignItems: 'center',
-    borderRadius: 16,
-    height: 38,
-    justifyContent: 'center',
-    width: 38,
-  },
-  planCopy: {
-    flex: 1,
-  },
-  planLabel: {
-    fontSize: 12,
-    fontWeight: '900',
-    textTransform: 'uppercase',
-  },
-  planValue: {
-    fontSize: 14,
-    fontWeight: '800',
-    marginTop: 3,
-  },
-  deadlineCard: {
-    alignItems: 'center',
-    borderRadius: 20,
-    borderWidth: 1,
-    flexDirection: 'row',
+  taskList: {
     gap: 10,
-    marginBottom: 20,
-    padding: 14,
-  },
-  deadlineText: {
-    flex: 1,
-    fontSize: 13,
-    fontWeight: '800',
-    lineHeight: 19,
-  },
-  sectionTitle: {
-    fontSize: 20,
-    fontWeight: '900',
-  },
-  sectionAction: {
-    fontSize: 13,
-    fontWeight: '800',
   },
   taskCard: {
     alignItems: 'center',
-    borderRadius: 8,
-    borderWidth: 1,
     flexDirection: 'row',
-    gap: 12,
-    padding: 14,
+    gap: spacing.md,
+    paddingVertical: 14,
   },
-  taskIcon: {
-    alignItems: 'center',
-    borderRadius: 8,
-    height: 44,
-    justifyContent: 'center',
-    width: 44,
-  },
-  taskCopy: {
-    flex: 1,
+  priorityBar: {
+    alignSelf: 'stretch',
+    borderRadius: 2,
+    width: 4,
   },
   taskTitle: {
-    fontSize: 16,
-    fontWeight: '900',
+    fontSize: 15,
+    fontWeight: '600',
   },
   taskMeta: {
     fontSize: 13,
-    marginTop: 3,
-  },
-  priority: {
-    fontSize: 12,
-    fontWeight: '900',
-  },
-  emptyCard: {
-    alignItems: 'center',
-    borderRadius: 8,
-    borderWidth: 1,
-    padding: 26,
-  },
-  emptyTitle: {
-    fontSize: 18,
-    fontWeight: '900',
-    marginTop: 10,
-  },
-  emptyText: {
-    fontSize: 14,
-    lineHeight: 20,
-    marginTop: 5,
-    textAlign: 'center',
+    marginTop: 2,
   },
 });
