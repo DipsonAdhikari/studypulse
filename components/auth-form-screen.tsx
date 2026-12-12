@@ -5,6 +5,7 @@ import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Banner, Button, Card, TextField } from '@/components/ui/primitives';
+import { APP_NAME } from '@/constants/app';
 import { radius, spacing } from '@/constants/app-theme';
 import { usePreferences } from '@/contexts/preferences-context';
 
@@ -70,8 +71,8 @@ export function AuthFormScreen({
             <View style={[styles.logo, { backgroundColor: colors.primary }]}>
               <MaterialIcons color={colors.onPrimary} name="bolt" size={30} />
             </View>
-            <Text style={[styles.brandName, { color: colors.text }]}>StudyPulse</Text>
-            <Text style={[styles.brandTagline, { color: colors.muted }]}>Plan it. Focus. Keep the streak.</Text>
+            <Text style={[styles.brandName, { color: colors.text }]}>{APP_NAME}</Text>
+            <Text style={[styles.brandTagline, { color: colors.muted }]}>Build your ideal day, one habit at a time.</Text>
           </View>
 
           <Card style={styles.card}>

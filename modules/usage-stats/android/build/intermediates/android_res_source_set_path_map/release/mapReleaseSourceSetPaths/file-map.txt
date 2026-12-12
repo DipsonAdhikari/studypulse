@@ -1,0 +1,9 @@
+expo.modules.usagestats.usage-stats-pngs-0 D:\react native\StudyPulse\modules\usage-stats\android\build\generated\res\pngs\release
+expo.modules.usagestats.usage-stats-updated_navigation_xml-1 D:\react native\StudyPulse\modules\usage-stats\android\build\generated\updated_navigation_xml\release
+expo.modules.usagestats.usage-stats-mergeReleaseResources-2 D:\react native\StudyPulse\modules\usage-stats\android\build\intermediates\incremental\release\mergeReleaseResources\merged.dir
+expo.modules.usagestats.usage-stats-mergeReleaseResources-3 D:\react native\StudyPulse\modules\usage-stats\android\build\intermediates\incremental\release\mergeReleaseResources\stripped.dir
+expo.modules.usagestats.usage-stats-release-4 D:\react native\StudyPulse\modules\usage-stats\android\build\intermediates\merged_res\release\mergeReleaseResources
+expo.modules.usagestats.usage-stats-release-5 D:\react native\StudyPulse\modules\usage-stats\android\build\intermediates\packaged_res\release\packageReleaseResources
+expo.modules.usagestats.usage-stats-main-6 D:\react native\StudyPulse\modules\usage-stats\android\src\main\res
+expo.modules.usagestats.usage-stats-release-7 D:\react native\StudyPulse\modules\usage-stats\android\src\release\res
+gradleHome-0 C:\Users\theha\.gradle

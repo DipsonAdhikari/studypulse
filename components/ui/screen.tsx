@@ -1,8 +1,8 @@
 import { ReactNode, useState } from 'react';
 import { RefreshControl, ScrollView, StyleProp, StyleSheet, Text, View, ViewStyle } from 'react-native';
-import { Edge, SafeAreaView } from 'react-native-safe-area-context';
+import { Edge, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { spacing } from '@/constants/app-theme';
+import { DOCK_CLEARANCE, spacing } from '@/constants/app-theme';
 import { usePreferences } from '@/contexts/preferences-context';
 
 /** Standard page: safe area, scrolling, theme background and optional pull-to-refresh. */
@@ -18,6 +18,7 @@ export function Screen({
   onRefresh?: () => Promise<unknown> | unknown;
 }) {
   const { colors } = usePreferences();
+  const insets = useSafeAreaInsets();
   const [refreshing, setRefreshing] = useState(false);
 
   async function handleRefresh() {
@@ -37,7 +38,7 @@ export function Screen({
   return (
     <SafeAreaView edges={edges} style={[styles.safeArea, { backgroundColor: colors.background }]}>
       <ScrollView
-        contentContainerStyle={[styles.content, contentStyle]}
+        contentContainerStyle={[styles.content, { paddingBottom: DOCK_CLEARANCE + insets.bottom }, contentStyle]}
         keyboardShouldPersistTaps="handled"
         refreshControl={
           onRefresh ? (
@@ -91,7 +92,6 @@ const styles = StyleSheet.create({
   content: {
     alignSelf: 'center',
     maxWidth: 720,
-    paddingBottom: 48,
     paddingHorizontal: spacing.xl,
     paddingTop: spacing.md,
     width: '100%',

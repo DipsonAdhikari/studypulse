@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createContext, PropsWithChildren, useContext, useEffect, useMemo, useState } from 'react';
 import { useColorScheme } from 'react-native';
 
-import { AppColors, AppColorScheme, appTheme } from '@/constants/app-theme';
+import { AccentName, accentPalettes, AppColors, AppColorScheme, buildColors } from '@/constants/app-theme';
 
 export type ThemePreference = 'dark' | 'light' | 'system';
 
@@ -13,112 +13,160 @@ export type TimerPreferences = {
   shortBreakMinutes: number;
 };
 
-type PreferencesContextValue = {
+export type AppPreferences = {
+  accent: AccentName;
+  /** Local file URI of the profile photo, kept on this device only. */
+  avatarUri: string | null;
+  /** Bumped when a default changes so saved settings can be migrated once. */
+  prefsVersion: number;
+  /** Daily limit in minutes per app package name. */
+  appLimits: Record<string, number>;
+  dailyScreenLimitMinutes: number;
+  eveningCheckIn: boolean;
+  eveningCheckInTime: string;
+  remindersEnabled: boolean;
+  showTabLabels: boolean;
+  themePreference: ThemePreference;
+  timerPreferences: TimerPreferences;
+  /** What one tap on the hydration card adds. */
+  waterContainer: WaterContainer;
+  waterGoalMl: number;
+  waterServingMl: number;
+  /** Sleep schedule, "HH:MM". */
+  bedtime: string;
+  wakeTime: string;
+  sleepReminders: boolean;
+};
+
+export type WaterContainer = 'bottle' | 'glass';
+
+type PreferencesContextValue = AppPreferences & {
   colors: AppColors;
   isLoadingPreferences: boolean;
   resolvedColorScheme: AppColorScheme;
   setThemePreference: (themePreference: ThemePreference) => Promise<void>;
-  themePreference: ThemePreference;
-  timerPreferences: TimerPreferences;
+  updatePreferences: (patch: Partial<AppPreferences>) => Promise<void>;
   updateTimerPreferences: (timerPreferences: TimerPreferences) => Promise<void>;
 };
 
-const PREFERENCES_KEY = 'studypulse.preferences';
-const defaultTimerPreferences: TimerPreferences = {
-  dailyGoalMinutes: 120,
-  focusMinutes: 25,
-  longBreakMinutes: 15,
-  shortBreakMinutes: 5,
+export const PREFERENCES_KEY = 'studypulse.preferences';
+
+export const defaultPreferences: AppPreferences = {
+  accent: 'violet',
+  avatarUri: null,
+  prefsVersion: 2,
+  appLimits: {
+    'com.facebook.katana': 30,
+    'com.google.android.youtube': 60,
+    'com.instagram.android': 30,
+    'com.netflix.mediaclient': 60,
+    'com.zhiliaoapp.musically': 30,
+  },
+  dailyScreenLimitMinutes: 180,
+  eveningCheckIn: true,
+  eveningCheckInTime: '21:00',
+  remindersEnabled: true,
+  showTabLabels: true,
+  themePreference: 'system',
+  timerPreferences: {
+    dailyGoalMinutes: 120,
+    focusMinutes: 25,
+    longBreakMinutes: 15,
+    shortBreakMinutes: 5,
+  },
+  waterContainer: 'glass',
+  waterGoalMl: 2500,
+  waterServingMl: 250,
+  bedtime: '22:30',
+  wakeTime: '06:30',
+  sleepReminders: true,
 };
+
+function mergePreferences(parsed: Partial<AppPreferences>): AppPreferences {
+  // v2 made Violet the default; move people still on the old Teal default across once.
+  const legacyDefault = (parsed.prefsVersion ?? 1) < 2 && parsed.accent === 'teal';
+  return {
+    ...defaultPreferences,
+    ...parsed,
+    accent: !legacyDefault && parsed.accent && parsed.accent in accentPalettes ? parsed.accent : defaultPreferences.accent,
+    prefsVersion: defaultPreferences.prefsVersion,
+    appLimits: { ...defaultPreferences.appLimits, ...parsed.appLimits },
+    timerPreferences: { ...defaultPreferences.timerPreferences, ...parsed.timerPreferences },
+  };
+}
+
+/** Reads saved preferences outside React (used by the background screen-time check). */
+export async function readStoredPreferences(): Promise<AppPreferences> {
+  try {
+    const saved = await AsyncStorage.getItem(PREFERENCES_KEY);
+    return saved ? mergePreferences(JSON.parse(saved) as Partial<AppPreferences>) : defaultPreferences;
+  } catch {
+    return defaultPreferences;
+  }
+}
 
 const PreferencesContext = createContext<PreferencesContextValue | undefined>(undefined);
 
 export function PreferencesProvider({ children }: PropsWithChildren) {
   const systemColorScheme = useColorScheme();
-  const [themePreference, setThemePreferenceState] = useState<ThemePreference>('system');
-  const [timerPreferences, setTimerPreferences] =
-    useState<TimerPreferences>(defaultTimerPreferences);
+  const [preferences, setPreferences] = useState<AppPreferences>(defaultPreferences);
   const [isLoadingPreferences, setIsLoadingPreferences] = useState(true);
 
   const resolvedColorScheme: AppColorScheme =
-    themePreference === 'system' ? (systemColorScheme === 'dark' ? 'dark' : 'light') : themePreference;
+    preferences.themePreference === 'system'
+      ? systemColorScheme === 'dark'
+        ? 'dark'
+        : 'light'
+      : preferences.themePreference;
 
   useEffect(() => {
     let mounted = true;
 
-    async function loadPreferences() {
-      const savedPreferences = await AsyncStorage.getItem(PREFERENCES_KEY);
-
-      if (!mounted) {
-        return;
-      }
-
-      if (savedPreferences) {
-        const parsedPreferences = JSON.parse(savedPreferences) as Partial<{
-          themePreference: ThemePreference;
-          timerPreferences: Partial<TimerPreferences>;
-        }>;
-
-        if (parsedPreferences.themePreference) {
-          setThemePreferenceState(parsedPreferences.themePreference);
+    AsyncStorage.getItem(PREFERENCES_KEY)
+      .then((saved) => {
+        if (!mounted || !saved) {
+          return;
         }
 
-        if (parsedPreferences.timerPreferences) {
-          setTimerPreferences({
-            ...defaultTimerPreferences,
-            ...parsedPreferences.timerPreferences,
-          });
+        setPreferences(mergePreferences(JSON.parse(saved) as Partial<AppPreferences>));
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (mounted) {
+          setIsLoadingPreferences(false);
         }
-      }
-
-      setIsLoadingPreferences(false);
-    }
-
-    loadPreferences();
+      });
 
     return () => {
       mounted = false;
     };
   }, []);
 
-  async function persistPreferences(
-    nextThemePreference: ThemePreference,
-    nextTimerPreferences: TimerPreferences,
-  ) {
-    await AsyncStorage.setItem(
-      PREFERENCES_KEY,
-      JSON.stringify({
-        themePreference: nextThemePreference,
-        timerPreferences: nextTimerPreferences,
-      }),
-    );
-  }
+  const value = useMemo<PreferencesContextValue>(() => {
+    async function updatePreferences(patch: Partial<AppPreferences>) {
+      const next = { ...preferences, ...patch };
+      setPreferences(next);
+      await AsyncStorage.setItem(PREFERENCES_KEY, JSON.stringify(next));
+    }
 
-  const value = useMemo<PreferencesContextValue>(
-    () => ({
-      colors: appTheme[resolvedColorScheme],
+    return {
+      ...preferences,
+      colors: buildColors(resolvedColorScheme, preferences.accent),
       isLoadingPreferences,
       resolvedColorScheme,
-      async setThemePreference(nextThemePreference) {
-        setThemePreferenceState(nextThemePreference);
-        await persistPreferences(nextThemePreference, timerPreferences);
-      },
-      themePreference,
-      timerPreferences,
-      async updateTimerPreferences(nextTimerPreferences) {
-        const normalizedPreferences = {
-          dailyGoalMinutes: Math.max(5, Math.round(nextTimerPreferences.dailyGoalMinutes)),
-          focusMinutes: Math.max(1, Math.round(nextTimerPreferences.focusMinutes)),
-          longBreakMinutes: Math.max(1, Math.round(nextTimerPreferences.longBreakMinutes)),
-          shortBreakMinutes: Math.max(1, Math.round(nextTimerPreferences.shortBreakMinutes)),
-        };
-
-        setTimerPreferences(normalizedPreferences);
-        await persistPreferences(themePreference, normalizedPreferences);
-      },
-    }),
-    [isLoadingPreferences, resolvedColorScheme, themePreference, timerPreferences],
-  );
+      setThemePreference: (themePreference) => updatePreferences({ themePreference }),
+      updatePreferences,
+      updateTimerPreferences: (timer) =>
+        updatePreferences({
+          timerPreferences: {
+            dailyGoalMinutes: Math.max(5, Math.round(timer.dailyGoalMinutes)),
+            focusMinutes: Math.max(1, Math.round(timer.focusMinutes)),
+            longBreakMinutes: Math.max(1, Math.round(timer.longBreakMinutes)),
+            shortBreakMinutes: Math.max(1, Math.round(timer.shortBreakMinutes)),
+          },
+        }),
+    };
+  }, [isLoadingPreferences, preferences, resolvedColorScheme]);
 
   return <PreferencesContext.Provider value={value}>{children}</PreferencesContext.Provider>;
 }

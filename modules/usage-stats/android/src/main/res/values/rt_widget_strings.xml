@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="routinely_url_scheme" translatable="false">studypulse</string>
+    <string name="widget_screen_label">Screen time</string>
+    <string name="widget_screen_description">Today\'s phone use against your daily limit, with your top apps when bigger.</string>
+    <string name="widget_today_label">Today</string>
+    <string name="widget_today_description">Habits done today, hydration and your best streak.</string>
+    <string name="widget_allow_access">Tap to allow usage access</string>
+    <string name="widget_set_up">Set up</string>
+    <string name="widget_no_habits">No habits</string>
+    <string name="widget_add_habit">Tap to add your first habit</string>
+    <string name="widget_open_app">Open Routinely once to sync</string>
+    <string name="widget_all_done">All done today 🎉</string>
+    <string name="widget_start_streak">Tick a habit to start a streak</string>
+    <string name="widget_no_usage">No app used for a minute yet</string>
+    <string name="widget_hydration">Hydration</string>
+    <string name="widget_habits_label">Habits today</string>
+</resources>

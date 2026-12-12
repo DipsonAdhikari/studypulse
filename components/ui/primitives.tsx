@@ -1,4 +1,5 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
+import { LinearGradient } from 'expo-linear-gradient';
 import { ReactNode } from 'react';
 import {
   ActivityIndicator,
@@ -29,8 +30,12 @@ export function Card({
   onPress?: () => void;
   style?: StyleProp<ViewStyle>;
 }) {
-  const { colors } = usePreferences();
-  const cardStyle = [styles.card, { backgroundColor: colors.card, borderColor: colors.border }];
+  const { colors, resolvedColorScheme } = usePreferences();
+  const cardStyle = [
+    styles.card,
+    { backgroundColor: colors.card },
+    resolvedColorScheme === 'dark' ? { borderColor: colors.border } : styles.cardLight,
+  ];
 
   if (onPress) {
     return (
@@ -73,6 +78,17 @@ export function SectionHeader({
 
 type ButtonVariant = 'danger' | 'ghost' | 'primary' | 'secondary';
 
+/** A rounded surface filled with the theme's hero gradient (flat for solid palettes). */
+export function HeroSurface({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) {
+  const { colors } = usePreferences();
+  return (
+    <View style={[{ backgroundColor: colors.gradient[0], overflow: 'hidden' }, style]}>
+      <LinearGradient colors={colors.gradient} end={{ x: 1, y: 1 }} start={{ x: 0, y: 0 }} style={styles.fill} />
+      {children}
+    </View>
+  );
+}
+
 export function Button({
   disabled,
   icon,
@@ -94,7 +110,7 @@ export function Button({
   const palette = {
     danger: { background: colors.dangerSoft, foreground: colors.danger },
     ghost: { background: 'transparent', foreground: colors.primary },
-    primary: { background: colors.primary, foreground: colors.onPrimary },
+    primary: { background: colors.primary, foreground: colors.isGradient ? '#FFFFFF' : colors.onPrimary },
     secondary: { background: colors.primarySoft, foreground: colors.primaryOnSoft },
   }[variant];
   const isDisabled = disabled || loading;
@@ -112,6 +128,9 @@ export function Button({
         pressed && styles.pressed,
         style,
       ]}>
+      {variant === 'primary' && colors.isGradient ? (
+        <LinearGradient colors={colors.gradient} end={{ x: 1, y: 1 }} start={{ x: 0, y: 0 }} style={styles.fill} />
+      ) : null}
       {loading ? (
         <ActivityIndicator color={palette.foreground} />
       ) : (
@@ -511,9 +530,17 @@ export function ProgressBar({ color, progress }: { color?: string; progress: num
 
 const styles = StyleSheet.create({
   card: {
-    borderRadius: radius.lg,
+    borderRadius: radius.xl,
     borderWidth: StyleSheet.hairlineWidth,
     padding: spacing.lg,
+  },
+  cardLight: {
+    borderColor: 'transparent',
+    elevation: 2,
+    shadowColor: '#1E293B',
+    shadowOffset: { height: 4, width: 0 },
+    shadowOpacity: 0.06,
+    shadowRadius: 12,
   },
   pressed: {
     opacity: 0.75,
@@ -536,9 +563,17 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '600',
   },
+  fill: {
+    bottom: 0,
+    left: 0,
+    position: 'absolute',
+    right: 0,
+    top: 0,
+  },
   button: {
     alignItems: 'center',
     borderRadius: radius.md,
+    overflow: 'hidden',
     flexDirection: 'row',
     gap: spacing.sm,
     justifyContent: 'center',

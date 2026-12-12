@@ -15,7 +15,7 @@ export function AuthLoadingScreen() {
           <MaterialIcons color={colors.onPrimary} name="bolt" size={32} />
         </View>
         <ActivityIndicator color={colors.primary} size="large" />
-        <Text style={[styles.text, { color: colors.muted }]}>Preparing StudyPulse</Text>
+        <Text style={[styles.text, { color: colors.muted }]}>Preparing your day</Text>
       </View>
     </SafeAreaView>
   );
