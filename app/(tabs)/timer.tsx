@@ -21,7 +21,7 @@ import { supabase } from '@/lib/supabase';
 
 type TimerMode = 'focus' | 'shortBreak' | 'longBreak';
 
-const STORAGE_KEY = 'studypulse.completedFocusSessions';
+const STORAGE_KEY = 'routinely.completedFocusSessions';
 const SESSIONS_PER_CYCLE = 4;
 const NO_SELECTION = '__none__';
 const modeShortLabels: Record<TimerMode, string> = { focus: 'Focus', longBreak: 'Long', shortBreak: 'Short' };

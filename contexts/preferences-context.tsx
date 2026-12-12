@@ -49,7 +49,7 @@ type PreferencesContextValue = AppPreferences & {
   updateTimerPreferences: (timerPreferences: TimerPreferences) => Promise<void>;
 };
 
-export const PREFERENCES_KEY = 'studypulse.preferences';
+export const PREFERENCES_KEY = 'routinely.preferences';
 
 export const defaultPreferences: AppPreferences = {
   accent: 'violet',

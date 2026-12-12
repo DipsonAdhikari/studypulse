@@ -26,7 +26,8 @@ import { supabase } from '@/lib/supabase';
 import { formatLitres } from '@/lib/water-api';
 
 export default function SettingsScreen() {
-  const { session, signOut } = useAuth();
+  const { session, signOut, deleteAccount } = useAuth();
+  const isGoogleAccount = session?.user.app_metadata.provider === 'google';
   const {
     colors,
     eveningCheckIn,
@@ -50,6 +51,7 @@ export default function SettingsScreen() {
   const [isSavingProfile, setIsSavingProfile] = useState(false);
   const [isSavingTimer, setIsSavingTimer] = useState(false);
   const [isSigningOut, setIsSigningOut] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [isSavingPassword, setIsSavingPassword] = useState(false);
@@ -137,7 +139,7 @@ export default function SettingsScreen() {
   async function handleSignOut() {
     const confirmed = await confirmAction({
       confirmLabel: 'Log out',
-      message: 'You can log back in any time with your email and password.',
+      message: 'Your data stays in your account. You can log back in any time.',
       title: `Log out of ${APP_NAME}?`,
     });
 
@@ -152,6 +154,28 @@ export default function SettingsScreen() {
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Could not log out.');
       setIsSigningOut(false);
+    }
+  }
+
+  async function handleDeleteAccount() {
+    const confirmed = await confirmAction({
+      confirmLabel: 'Delete forever',
+      message:
+        'This permanently deletes your account and everything in it: habits, streaks, logs, self-care, to-dos and screen-time history. It cannot be undone.',
+      title: 'Delete your account?',
+    });
+
+    if (!confirmed) {
+      return;
+    }
+
+    setIsDeleting(true);
+
+    try {
+      await deleteAccount();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Could not delete your account.');
+      setIsDeleting(false);
     }
   }
 
@@ -303,9 +327,15 @@ export default function SettingsScreen() {
       <FeatureCard align="stretch" feature="slate" style={styles.group}>
         <SettingRow feature="slate" icon="badge" onPress={() => openSheet('name')} title="Display name" value={fullName || 'Not set'} />
         <Divider />
-        <SettingRow feature="gold" icon="lock-reset" onPress={() => openSheet('password')} title="Change password" />
-        <Divider />
+        {isGoogleAccount ? null : (
+          <>
+            <SettingRow feature="gold" icon="lock-reset" onPress={() => openSheet('password')} title="Change password" />
+            <Divider />
+          </>
+        )}
         <SettingRow danger feature="jog" icon="logout" loading={isSigningOut} onPress={handleSignOut} title="Log out" />
+        <Divider />
+        <SettingRow danger feature="jog" icon="delete-forever" loading={isDeleting} onPress={handleDeleteAccount} title="Delete account" />
       </FeatureCard>
 
       <View style={styles.footer}>

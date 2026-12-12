@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="routinely_url_scheme" translatable="false">studypulse</string>
+    <string name="routinely_url_scheme" translatable="false">routinely</string>
     <string name="widget_screen_label">Screen time</string>
     <string name="widget_screen_description">Today\'s phone use against your daily limit, with your top apps when bigger.</string>
     <string name="widget_today_label">Today</string>
