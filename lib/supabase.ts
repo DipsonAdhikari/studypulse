@@ -48,6 +48,7 @@ export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
     storage: authStorage,
     autoRefreshToken: true,
     persistSession: true,
-    detectSessionInUrl: false,
+    // On the website, Google sign-in returns to the page with the session in the URL.
+    detectSessionInUrl: Platform.OS === 'web',
   },
 });

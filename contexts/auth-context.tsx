@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { GoogleSignin, isCancelledResponse, isErrorWithCode, statusCodes } from '@react-native-google-signin/google-signin';
 import { Session } from '@supabase/supabase-js';
+import { Platform } from 'react-native';
 import { createContext, PropsWithChildren, useContext, useEffect, useMemo, useState } from 'react';
 
 import { supabase } from '@/lib/supabase';
@@ -20,8 +21,10 @@ type AuthContextValue = {
 };
 
 const googleWebClientId = process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID;
+const isWeb = Platform.OS === 'web';
 
-if (googleWebClientId) {
+// The native Google picker is Android-only; the website uses Supabase's redirect flow instead.
+if (googleWebClientId && !isWeb) {
   GoogleSignin.configure({ webClientId: googleWebClientId });
 }
 
@@ -64,6 +67,20 @@ export function AuthProvider({ children }: PropsWithChildren) {
         }
       },
       async signInWithGoogle() {
+        if (isWeb) {
+          // Leaves for Google's sign-in page, then comes back here with the session in the URL.
+          const { error } = await supabase.auth.signInWithOAuth({
+            options: { redirectTo: window.location.origin },
+            provider: 'google',
+          });
+
+          if (error) {
+            throw error;
+          }
+
+          return false;
+        }
+
         if (!googleWebClientId) {
           throw new Error('Google sign-in is not set up yet.');
         }
@@ -129,7 +146,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
           throw error;
         }
 
-        if (googleWebClientId) {
+        if (googleWebClientId && !isWeb) {
           // Also remove Routinely's access from the Google account.
           await GoogleSignin.revokeAccess().catch(() => undefined);
         }
@@ -141,7 +158,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
       },
       async signOut() {
         // Also forget the Google account, so the picker shows next time.
-        if (googleWebClientId) {
+        if (googleWebClientId && !isWeb) {
           await GoogleSignin.signOut().catch(() => undefined);
         }
 
