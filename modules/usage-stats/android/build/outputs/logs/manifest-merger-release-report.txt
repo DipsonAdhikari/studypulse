@@ -1,0 +1,30 @@
+-- Merging decision tree log ---
+manifest
+ADDED from D:\react native\StudyPulse\modules\usage-stats\android\src\main\AndroidManifest.xml:1:1-11:12
+INJECTED from D:\react native\StudyPulse\modules\usage-stats\android\src\main\AndroidManifest.xml:1:1-11:12
+	package
+		INJECTED from D:\react native\StudyPulse\modules\usage-stats\android\src\main\AndroidManifest.xml
+	xmlns:tools
+		ADDED from D:\react native\StudyPulse\modules\usage-stats\android\src\main\AndroidManifest.xml:2:5-51
+	xmlns:android
+		ADDED from D:\react native\StudyPulse\modules\usage-stats\android\src\main\AndroidManifest.xml:1:11-69
+uses-permission#android.permission.PACKAGE_USAGE_STATS
+ADDED from D:\react native\StudyPulse\modules\usage-stats\android\src\main\AndroidManifest.xml:4:5-6:47
+	tools:ignore
+		ADDED from D:\react native\StudyPulse\modules\usage-stats\android\src\main\AndroidManifest.xml:6:9-44
+	android:name
+		ADDED from D:\react native\StudyPulse\modules\usage-stats\android\src\main\AndroidManifest.xml:5:9-62
+uses-permission#android.permission.QUERY_ALL_PACKAGES
+ADDED from D:\react native\StudyPulse\modules\usage-stats\android\src\main\AndroidManifest.xml:8:5-10:53
+	tools:ignore
+		ADDED from D:\react native\StudyPulse\modules\usage-stats\android\src\main\AndroidManifest.xml:10:9-50
+	android:name
+		ADDED from D:\react native\StudyPulse\modules\usage-stats\android\src\main\AndroidManifest.xml:9:9-61
+uses-sdk
+INJECTED from D:\react native\StudyPulse\modules\usage-stats\android\src\main\AndroidManifest.xml reason: use-sdk injection requested
+INJECTED from D:\react native\StudyPulse\modules\usage-stats\android\src\main\AndroidManifest.xml
+INJECTED from D:\react native\StudyPulse\modules\usage-stats\android\src\main\AndroidManifest.xml
+	android:targetSdkVersion
+		INJECTED from D:\react native\StudyPulse\modules\usage-stats\android\src\main\AndroidManifest.xml
+	android:minSdkVersion
+		INJECTED from D:\react native\StudyPulse\modules\usage-stats\android\src\main\AndroidManifest.xml

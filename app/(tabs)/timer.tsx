@@ -1,36 +1,25 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import * as Haptics from 'expo-haptics';
+import { LinearGradient } from 'expo-linear-gradient';
 import { router, useLocalSearchParams } from 'expo-router';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { ProgressRing } from '@/components/ui/progress-ring';
-import { Banner, Card, ChipGroup, IconButton, LoadingState, SegmentedControl } from '@/components/ui/primitives';
+import { FeatureCard } from '@/components/ui/feature';
+import { Banner, ChipGroup, IconButton, LoadingState, SegmentedControl } from '@/components/ui/primitives';
 import { Screen, ScreenHeader } from '@/components/ui/screen';
-import { radius, spacing } from '@/constants/app-theme';
+import { featureColors, radius, spacing } from '@/constants/app-theme';
 import { useAuth } from '@/contexts/auth-context';
+import { useHabits } from '@/contexts/habits-context';
 import { usePreferences } from '@/contexts/preferences-context';
 import { LoadOptions, useFocusRefresh } from '@/hooks/use-focus-refresh';
 import { isSameLocalDay } from '@/lib/date';
+import { habitColor } from '@/lib/habits';
 import { supabase } from '@/lib/supabase';
 
 type TimerMode = 'focus' | 'shortBreak' | 'longBreak';
-
-type TimerTaskRow = {
-  completed_pomodoros: number;
-  estimated_pomodoros: number | null;
-  id: string;
-  subject: string;
-  subject_id: string | null;
-  title: string;
-};
-
-type TimerSubjectRow = {
-  color: string;
-  id: string;
-  name: string;
-};
 
 const STORAGE_KEY = 'studypulse.completedFocusSessions';
 const SESSIONS_PER_CYCLE = 4;
@@ -39,8 +28,10 @@ const modeShortLabels: Record<TimerMode, string> = { focus: 'Focus', longBreak: 
 
 export default function TimerScreen() {
   const { session } = useAuth();
-  const { colors, timerPreferences } = usePreferences();
-  const params = useLocalSearchParams<{ subjectId?: string; taskId?: string }>();
+  const { colors, resolvedColorScheme, timerPreferences } = usePreferences();
+  const params = useLocalSearchParams<{ habitId?: string }>();
+  const { habits } = useHabits();
+  const focusHabits = useMemo(() => habits.filter((habit) => habit.kind === 'build' && habit.is_active), [habits]);
   const userId = session?.user.id;
 
   const timerModes = useMemo<Record<TimerMode, { label: string; minutes: number }>>(
@@ -59,10 +50,7 @@ export default function TimerScreen() {
   const [startedAt, setStartedAt] = useState<string | null>(null);
   const [completedSessions, setCompletedSessions] = useState(0);
   const [todayMinutes, setTodayMinutes] = useState(0);
-  const [tasks, setTasks] = useState<TimerTaskRow[]>([]);
-  const [subjects, setSubjects] = useState<TimerSubjectRow[]>([]);
-  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
-  const [selectedSubjectId, setSelectedSubjectId] = useState<string | null>(null);
+  const [selectedHabitId, setSelectedHabitId] = useState<string | null>(null);
   const [isLoadingSelections, setIsLoadingSelections] = useState(true);
   const [isSavingSession, setIsSavingSession] = useState(false);
   const [selectionError, setSelectionError] = useState('');
@@ -73,22 +61,23 @@ export default function TimerScreen() {
   const activeMode = timerModes[mode];
   const totalSeconds = activeMode.minutes * 60;
   const progress = totalSeconds ? 1 - secondsRemaining / totalSeconds : 0;
-  const selectedTask = tasks.find((task) => task.id === selectedTaskId) ?? null;
-  const selectedSubject = subjects.find((subject) => subject.id === selectedSubjectId) ?? null;
+  const selectedHabit = focusHabits.find((habit) => habit.id === selectedHabitId) ?? null;
   const cyclePosition = completedSessions % SESSIONS_PER_CYCLE;
   const nextBreakMode: TimerMode = (completedSessions + 1) % SESSIONS_PER_CYCLE === 0 ? 'longBreak' : 'shortBreak';
   const nextLabel =
     mode === 'focus'
       ? `${timerModes[nextBreakMode].label} · ${timerModes[nextBreakMode].minutes} min`
       : `Focus · ${timerModes.focus.minutes} min`;
-  const ringColor = mode === 'focus' ? colors.primary : colors.accent;
+  // Focus follows the chosen theme; breaks are a calm blue.
+  const ringGradient = mode === 'focus' ? colors.gradient : ([featureColors.water.main, featureColors.water.deep] as const);
+  const ringColor = mode === 'focus' ? colors.primary : featureColors.water.main;
   const displayTime = `${Math.floor(secondsRemaining / 60)}:${String(secondsRemaining % 60).padStart(2, '0')}`;
 
   const loadSelections = useCallback(
     async (options?: LoadOptions) => {
       if (!userId) {
         setIsLoadingSelections(false);
-        setSelectionError('Log in to load tasks and subjects.');
+        setSelectionError('Log in to save focus sessions.');
         return;
       }
 
@@ -100,37 +89,21 @@ export default function TimerScreen() {
       const startOfDay = new Date();
       startOfDay.setHours(0, 0, 0, 0);
 
-      const [tasksResult, subjectsResult, sessionsResult] = await Promise.all([
-        supabase
-          .from('tasks')
-          .select('id,title,subject,subject_id,completed_pomodoros,estimated_pomodoros')
-          .eq('user_id', userId)
-          .neq('status', 'complete')
-          .order('due_date', { ascending: true }),
-        supabase.from('subjects').select('id,name,color').eq('user_id', userId).order('name', { ascending: true }),
-        supabase
-          .from('focus_sessions')
-          .select('duration_minutes,started_at')
-          .eq('user_id', userId)
-          .eq('completed', true)
-          .eq('session_type', 'focus')
-          .gte('started_at', startOfDay.toISOString()),
-      ]);
+      const sessionsResult = await supabase
+        .from('focus_sessions')
+        .select('duration_minutes,started_at')
+        .eq('user_id', userId)
+        .eq('completed', true)
+        .eq('session_type', 'focus')
+        .gte('started_at', startOfDay.toISOString());
 
       setIsLoadingSelections(false);
 
-      if (tasksResult.error || subjectsResult.error) {
-        setSelectionError(tasksResult.error?.message ?? subjectsResult.error?.message ?? 'Could not load options.');
+      if (sessionsResult.error) {
+        setSelectionError(sessionsResult.error.message);
         return;
       }
 
-      const loadedTasks = (tasksResult.data ?? []) as TimerTaskRow[];
-      const loadedSubjects = (subjectsResult.data ?? []) as TimerSubjectRow[];
-
-      setTasks(loadedTasks);
-      setSubjects(loadedSubjects);
-      setSelectedTaskId((id) => (id && loadedTasks.some((task) => task.id === id) ? id : null));
-      setSelectedSubjectId((id) => (id && loadedSubjects.some((subject) => subject.id === id) ? id : null));
       setTodayMinutes(
         (sessionsResult.data ?? [])
           .filter((row) => isSameLocalDay(new Date(row.started_at as string), new Date()))
@@ -142,25 +115,36 @@ export default function TimerScreen() {
 
   useFocusRefresh(loadSelections);
 
-  // Pre-select a task or subject when opened from the Tasks or Subject screens.
+  // Pre-select a habit when opened from its detail page ("Start a focus session").
+  // The selection is applied during render; the URL param is cleared afterwards in an effect.
+  const paramKey = params.habitId ?? '';
+  const [appliedParamKey, setAppliedParamKey] = useState('');
+
+  if (!paramKey && appliedParamKey) {
+    setAppliedParamKey('');
+  }
+
+  if (paramKey && paramKey !== appliedParamKey && !isRunning && focusHabits.some((habit) => habit.id === paramKey)) {
+    setSelectedHabitId(paramKey);
+    setAppliedParamKey(paramKey);
+  }
+
   useEffect(() => {
-    if (isRunning || isLoadingSelections || (!params.taskId && !params.subjectId)) {
-      return;
+    if (paramKey && paramKey === appliedParamKey) {
+      router.setParams({ habitId: undefined });
     }
+  }, [appliedParamKey, paramKey]);
 
-    const task = tasks.find((item) => item.id === params.taskId);
+  // When durations change in Settings, update an idle timer.
+  const [syncedTimerModes, setSyncedTimerModes] = useState(timerModes);
 
-    // Only clear the params once applied: a task created moments ago may still be loading.
-    if (task) {
-      setSelectedTaskId(task.id);
-      setSelectedSubjectId(task.subject_id ?? null);
-      router.setParams({ subjectId: undefined, taskId: undefined });
-    } else if (params.subjectId && subjects.some((subject) => subject.id === params.subjectId)) {
-      setSelectedTaskId(null);
-      setSelectedSubjectId(params.subjectId);
-      router.setParams({ subjectId: undefined, taskId: undefined });
+  if (syncedTimerModes !== timerModes) {
+    setSyncedTimerModes(timerModes);
+
+    if (!isRunning && !startedAt) {
+      setSecondsRemaining(timerModes[mode].minutes * 60);
     }
-  }, [isLoadingSelections, isRunning, params.subjectId, params.taskId, subjects, tasks]);
+  }
 
   useEffect(() => {
     AsyncStorage.getItem(STORAGE_KEY).then((savedValue) => {
@@ -170,22 +154,28 @@ export default function TimerScreen() {
     });
   }, []);
 
-  // When durations change in Settings, update an idle timer.
-  useEffect(() => {
-    if (!isRunning && !startedAt) {
-      setSecondsRemaining(timerModes[mode].minutes * 60);
-    }
-  }, [isRunning, mode, startedAt, timerModes]);
-
   // Tick from the wall clock so the countdown stays correct after the app was in the background.
+  // When it reaches zero, the tick itself finishes the session (via a ref to the latest handler).
+  const completeRef = useRef<() => void>(() => undefined);
+
   useEffect(() => {
     if (endsAt === null) {
       return;
     }
 
-    const tick = () => setSecondsRemaining(Math.max(0, Math.ceil((endsAt - Date.now()) / 1000)));
+    let interval: ReturnType<typeof setInterval> | undefined;
+    const tick = () => {
+      const remaining = Math.max(0, Math.ceil((endsAt - Date.now()) / 1000));
+      setSecondsRemaining(remaining);
+
+      if (remaining === 0) {
+        clearInterval(interval);
+        completeRef.current();
+      }
+    };
+
+    interval = setInterval(tick, 250);
     tick();
-    const interval = setInterval(tick, 250);
 
     return () => clearInterval(interval);
   }, [endsAt]);
@@ -215,8 +205,7 @@ export default function TimerScreen() {
         ended_at: new Date().toISOString(),
         session_type: 'focus',
         started_at: startedAt ?? new Date(Date.now() - focusMinutes * 60_000).toISOString(),
-        subject_id: selectedSubjectId ?? selectedTask?.subject_id ?? null,
-        task_id: selectedTaskId,
+        routine_id: selectedHabitId,
         user_id: userId,
       });
 
@@ -224,24 +213,7 @@ export default function TimerScreen() {
         setSessionError(error.message);
       } else {
         setTodayMinutes((minutes) => minutes + focusMinutes);
-        setSessionMessage(`Nice work! ${focusMinutes} minutes saved${selectedTask ? ` to "${selectedTask.title}"` : ''}.`);
-
-        if (selectedTask) {
-          const nextCompleted = (selectedTask.completed_pomodoros ?? 0) + 1;
-          const { error: taskError } = await supabase
-            .from('tasks')
-            .update({ completed_pomodoros: nextCompleted })
-            .eq('id', selectedTask.id)
-            .eq('user_id', userId);
-
-          if (taskError) {
-            setSessionError(taskError.message);
-          } else {
-            setTasks((current) =>
-              current.map((task) => (task.id === selectedTask.id ? { ...task, completed_pomodoros: nextCompleted } : task)),
-            );
-          }
-        }
+        setSessionMessage(`Nice work! ${focusMinutes} minutes saved${selectedHabit ? ` to "${selectedHabit.title}"` : ''}.`);
       }
     } else {
       setSessionError('Log in to save completed focus sessions.');
@@ -251,7 +223,7 @@ export default function TimerScreen() {
     await AsyncStorage.setItem(STORAGE_KEY, String(newCount));
     switchMode(newCount % SESSIONS_PER_CYCLE === 0 ? 'longBreak' : 'shortBreak');
     setIsSavingSession(false);
-  }, [completedSessions, selectedSubjectId, selectedTask, selectedTaskId, startedAt, switchMode, timerModes, userId]);
+  }, [completedSessions, selectedHabit, selectedHabitId, startedAt, switchMode, timerModes, userId]);
 
   const completeCurrentMode = useCallback(async () => {
     setEndsAt(null);
@@ -269,10 +241,8 @@ export default function TimerScreen() {
   }, [mode, saveCompletedFocusSession, switchMode]);
 
   useEffect(() => {
-    if (isRunning && secondsRemaining === 0 && !isSavingSession) {
-      completeCurrentMode();
-    }
-  }, [completeCurrentMode, isRunning, isSavingSession, secondsRemaining]);
+    completeRef.current = completeCurrentMode;
+  }, [completeCurrentMode]);
 
   function toggleTimer() {
     if (isSavingSession) {
@@ -327,15 +297,21 @@ export default function TimerScreen() {
         value={mode}
       />
 
-      <Card style={styles.timerCard}>
-        <ProgressRing color={ringColor} progress={progress} size={260} strokeWidth={14} trackColor={colors.elevated}>
+      <FeatureCard feature="slate" style={styles.timerCard}>
+        <ProgressRing
+          color={ringColor}
+          gradient={ringGradient}
+          progress={progress}
+          size={250}
+          strokeWidth={16}
+          trackColor={resolvedColorScheme === 'dark' ? 'rgba(255,255,255,0.08)' : 'rgba(255,255,255,0.85)'}>
           <Text style={[styles.modeLabel, { color: ringColor }]}>{activeMode.label.toUpperCase()}</Text>
           <Text style={[styles.time, { color: colors.text }]}>{displayTime}</Text>
           <Text style={[styles.status, { color: colors.muted }]}>{statusText}</Text>
         </ProgressRing>
 
         <Text numberOfLines={1} style={[styles.target, { color: colors.text }]}>
-          {selectedTask?.title ?? selectedSubject?.name ?? 'Free focus'}
+          {selectedHabit?.title ?? 'Free focus'}
         </Text>
         <Text style={[styles.nextText, { color: colors.muted }]}>Up next: {nextLabel}</Text>
 
@@ -348,11 +324,11 @@ export default function TimerScreen() {
             onPress={toggleTimer}
             style={({ pressed }) => [
               styles.playButton,
-              { backgroundColor: ringColor },
               pressed && styles.pressed,
               isSavingSession && styles.disabled,
             ]}>
-            <MaterialIcons color={colors.onPrimary} name={isRunning ? 'pause' : 'play-arrow'} size={40} />
+            <LinearGradient colors={ringGradient} end={{ x: 1, y: 1 }} start={{ x: 0, y: 0 }} style={styles.fill} />
+            <MaterialIcons color="#FFFFFF" name={isRunning ? 'pause' : 'play-arrow'} size={40} />
           </Pressable>
           <IconButton accessibilityLabel="Skip to next" icon="skip-next" onPress={skipMode} size={52} />
         </View>
@@ -363,7 +339,7 @@ export default function TimerScreen() {
               key={index}
               style={[
                 styles.cycleDot,
-                { backgroundColor: index < cyclePosition ? colors.primary : colors.elevated },
+                { backgroundColor: index < cyclePosition ? ringColor : colors.card },
               ]}
             />
           ))}
@@ -371,12 +347,12 @@ export default function TimerScreen() {
             {cyclePosition}/{SESSIONS_PER_CYCLE} until long break
           </Text>
         </View>
-      </Card>
+      </FeatureCard>
 
       {sessionError ? <Banner message={sessionError} /> : null}
       {sessionMessage ? <Banner message={sessionMessage} tone="success" /> : null}
 
-      <Card style={[styles.targetCard, isRunning && styles.locked]}>
+      <FeatureCard align="stretch" feature="slate" style={[styles.targetCard, isRunning && styles.locked]}>
         <View style={styles.targetHeader}>
           <Text style={[styles.targetTitle, { color: colors.text }]}>What are you working on?</Text>
           {isRunning ? <MaterialIcons color={colors.muted} name="lock-outline" size={18} /> : null}
@@ -385,47 +361,34 @@ export default function TimerScreen() {
         {selectionError ? <Banner message={selectionError} /> : null}
 
         {isLoadingSelections ? (
-          <LoadingState text="Loading tasks…" />
+          <LoadingState text="Loading…" />
         ) : (
           <View pointerEvents={isRunning ? 'none' : 'auto'}>
             <ChipGroup
-              label="Task"
-              onSelect={(value) => {
-                const task = tasks.find((item) => item.id === value) ?? null;
-                setSelectedTaskId(task?.id ?? null);
-
-                if (task?.subject_id) {
-                  setSelectedSubjectId(task.subject_id);
-                }
-              }}
+              label="Habit"
+              onSelect={(value) => setSelectedHabitId(value === NO_SELECTION ? null : value)}
               options={[
-                { label: 'No task', value: NO_SELECTION },
-                ...tasks.map((task) => ({
-                  label: `${task.title} · ${task.completed_pomodoros ?? 0}/${task.estimated_pomodoros || 1}`,
-                  value: task.id,
-                })),
+                { label: 'Free focus', value: NO_SELECTION },
+                ...focusHabits.map((habit) => ({ dotColor: habitColor(habit), label: habit.title, value: habit.id })),
               ]}
               scrollable
-              selected={selectedTaskId ?? NO_SELECTION}
-            />
-            <ChipGroup
-              label="Subject"
-              onSelect={(value) => setSelectedSubjectId(value === NO_SELECTION ? null : value)}
-              options={[
-                { label: 'No subject', value: NO_SELECTION },
-                ...subjects.map((subject) => ({ dotColor: subject.color, label: subject.name, value: subject.id })),
-              ]}
-              scrollable
-              selected={selectedSubjectId ?? NO_SELECTION}
+              selected={selectedHabitId ?? NO_SELECTION}
             />
           </View>
         )}
-      </Card>
+      </FeatureCard>
     </Screen>
   );
 }
 
 const styles = StyleSheet.create({
+  fill: {
+    bottom: 0,
+    left: 0,
+    position: 'absolute',
+    right: 0,
+    top: 0,
+  },
   pressed: {
     opacity: 0.8,
   },
@@ -472,6 +435,7 @@ const styles = StyleSheet.create({
   playButton: {
     alignItems: 'center',
     borderRadius: 40,
+    overflow: 'hidden',
     elevation: 4,
     height: 80,
     justifyContent: 'center',
