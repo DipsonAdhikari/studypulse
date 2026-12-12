@@ -2,7 +2,7 @@ import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
 import { useCallback, useState } from 'react';
-import { Platform, Pressable, Share, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, Share, StyleProp, StyleSheet, Text, View, ViewStyle } from 'react-native';
 import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
 
 import { SleepLogSheet } from '@/components/log-sheets';
@@ -66,7 +66,8 @@ export function QuoteCard({ quote }: { quote: Quote }) {
 // Hydration
 // ---------------------------------------------------------------------------
 
-export function HydrationCard() {
+/** `centered` (wide website only) lays it out like the Jog and Sleep tiles. */
+export function HydrationCard({ centered, style }: { centered?: boolean; style?: StyleProp<ViewStyle> } = {}) {
   const { colors, resolvedColorScheme, waterContainer, waterGoalMl, waterServingMl } = usePreferences();
   const { addServing, logs, removeLast, setServings, totalMl } = useWater();
   const slots = Math.min(10, Math.max(1, Math.ceil(waterGoalMl / waterServingMl)));
@@ -76,7 +77,21 @@ export function HydrationCard() {
   const emptyColor = resolvedColorScheme === 'dark' ? '#3B5B85' : '#93C5FD';
 
   return (
-    <FeatureCard align="stretch" feature="water">
+    <FeatureCard align={centered ? 'center' : 'stretch'} feature="water" style={style}>
+      {centered ? (
+        <>
+          <Badge feature="water" icon="water-drop" />
+          <CardTitle>HYDRATION</CardTitle>
+          <Text style={[styles.tileValue, { color: colors.text }]}>
+            {formatLitres(totalMl)}
+            <Text style={[styles.headUnit, { color: colors.muted }]}> / {formatLitres(waterGoalMl)}</Text>
+          </Text>
+          <Text style={[styles.tileCaption, { color: colors.muted }]}>
+            {totalMl >= waterGoalMl ? '💧 Goal reached today' : `${percent}% of today’s goal`}
+          </Text>
+        </>
+      ) : (
+      <>
       <View style={styles.headRow}>
         <Badge feature="water" icon="water-drop" size={36} />
         <View style={styles.flex}>
@@ -89,6 +104,8 @@ export function HydrationCard() {
         <Text style={[styles.percent, { color: featureColors.water.main }]}>{totalMl >= waterGoalMl ? '💧 Done' : `${percent}%`}</Text>
       </View>
       <GradientBar feature="water" height={8} progress={totalMl / waterGoalMl} />
+      </>
+      )}
 
       <View style={styles.vessels}>
         {Array.from({ length: slots }, (_, i) => {
@@ -110,7 +127,7 @@ export function HydrationCard() {
         {extra > 0 ? <Text style={[styles.extra, { color: featureColors.water.deep }]}>+{extra}</Text> : null}
       </View>
 
-      <View style={styles.row}>
+      <View style={[styles.row, centered && styles.wide]}>
         <Pressable
           accessibilityLabel="Remove last drink"
           disabled={count === 0}
@@ -226,7 +243,7 @@ export function ScreenTimeCard() {
 // Jog (half-width tile)
 // ---------------------------------------------------------------------------
 
-export function JogCard() {
+export function JogCard({ style }: { style?: StyleProp<ViewStyle> } = {}) {
   const { session } = useAuth();
   const { colors } = usePreferences();
   const { checkIn, habits, index } = useHabits();
@@ -287,7 +304,7 @@ export function JogCard() {
   }
 
   return (
-    <FeatureCard feature="jog" onLongPress={active ? cancel : undefined} onPress={() => router.push('/runs')} style={styles.tile}>
+    <FeatureCard feature="jog" onLongPress={active ? cancel : undefined} onPress={() => router.push('/runs')} style={[styles.tile, style]}>
       <Badge feature="jog" icon="directions-run" />
       <CardTitle>JOG</CardTitle>
       {active ? (
@@ -324,7 +341,7 @@ export function JogCard() {
 // Sleep (half-width tile)
 // ---------------------------------------------------------------------------
 
-export function SleepCard() {
+export function SleepCard({ style }: { style?: StyleProp<ViewStyle> } = {}) {
   const { session } = useAuth();
   const { bedtime, colors, wakeTime } = usePreferences();
   const [active, setActive] = useState<ActiveSleep | null>(null);
@@ -369,7 +386,7 @@ export function SleepCard() {
   }
 
   return (
-    <FeatureCard feature="sleep" onLongPress={() => setEditOpen(true)} onPress={() => router.push('/sleep')} style={styles.tile}>
+    <FeatureCard feature="sleep" onLongPress={() => setEditOpen(true)} onPress={() => router.push('/sleep')} style={[styles.tile, style]}>
       <Badge feature="sleep" icon="bedtime" />
       <CardTitle>SLEEP</CardTitle>
       {active ? (

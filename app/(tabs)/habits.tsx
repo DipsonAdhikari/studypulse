@@ -13,6 +13,7 @@ import { radius, spacing } from '@/constants/app-theme';
 import { useHabits } from '@/contexts/habits-context';
 import { usePreferences } from '@/contexts/preferences-context';
 import { useFocusRefresh } from '@/hooks/use-focus-refresh';
+import { useWideWeb } from '@/hooks/use-wide-web';
 import { addDays, toDateKey, weekdayLabels } from '@/lib/date';
 import { daysClean, earnedBadges, Habit, habitColor, habitIcon, HabitKind, isDueOn, repeatLabel, sortHabits, streakInfo } from '@/lib/habits';
 
@@ -20,6 +21,16 @@ export default function HabitsScreen() {
   const { colors } = usePreferences();
   const { error, habits, isLoading, refresh } = useHabits();
   const [view, setView] = useState<'today' | 'all'>('today');
+  const isWideWeb = useWideWeb();
+  // Website on a wide screen: habit cards in two columns.
+  const cell = (key: string, node: React.ReactNode) =>
+    isWideWeb ? (
+      <View key={key} style={styles.wideCell}>
+        {node}
+      </View>
+    ) : (
+      node
+    );
   const [kind, setKind] = useState<HabitKind>('build');
   const [formOpen, setFormOpen] = useState(false);
 
@@ -81,9 +92,17 @@ export default function HabitsScreen() {
               />
             ) : (
               <>
-                {active.map((habit) => (kind === 'build' ? <BuildCard key={habit.id} habit={habit} /> : <QuitRow key={habit.id} habit={habit} />))}
+                <View style={isWideWeb && styles.wideGrid}>
+                  {active.map((habit) =>
+                    cell(habit.id, kind === 'build' ? <BuildCard key={habit.id} habit={habit} /> : <QuitRow key={habit.id} habit={habit} />),
+                  )}
+                </View>
                 {paused.length > 0 ? <Text style={[styles.groupLabel, { color: colors.muted }]}>Paused</Text> : null}
-                {paused.map((habit) => (kind === 'build' ? <BuildCard key={habit.id} habit={habit} /> : <QuitRow key={habit.id} habit={habit} />))}
+                <View style={isWideWeb && styles.wideGrid}>
+                  {paused.map((habit) =>
+                    cell(habit.id, kind === 'build' ? <BuildCard key={habit.id} habit={habit} /> : <QuitRow key={habit.id} habit={habit} />),
+                  )}
+                </View>
               </>
             )}
           </View>
@@ -233,6 +252,15 @@ const styles = StyleSheet.create({
   },
   list: {
     marginTop: spacing.lg,
+  },
+  wideGrid: {
+    columnGap: spacing.lg,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+  },
+  wideCell: {
+    flexBasis: '48%',
+    flexGrow: 1,
   },
   groupLabel: {
     fontSize: 12,

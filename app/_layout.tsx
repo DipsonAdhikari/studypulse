@@ -11,9 +11,7 @@ import { ProfileProvider } from '@/contexts/profile-context';
 import { CareProvider } from '@/contexts/care-context';
 import { WaterProvider } from '@/contexts/water-context';
 import { configureNotifications } from '@/lib/reminders';
-import { LinearGradient } from 'expo-linear-gradient';
-import { PropsWithChildren } from 'react';
-import { Platform, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { StyleSheet } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
 configureNotifications();
@@ -25,38 +23,10 @@ export const unstable_settings = {
 export default function RootLayout() {
   return (
     <GestureHandlerRootView style={styles.root}>
-      <WebFrame>
-        <PreferencesProvider>
-          <RootLayoutShell />
-        </PreferencesProvider>
-      </WebFrame>
+      <PreferencesProvider>
+        <RootLayoutShell />
+      </PreferencesProvider>
     </GestureHandlerRootView>
-  );
-}
-
-const PHONE_WIDTH = 460;
-
-/**
- * Website only: on screens wider than a phone, show the app in a centred phone-width
- * column on the brand gradient instead of stretching it. The Android app renders children as-is.
- */
-function WebFrame({ children }: PropsWithChildren) {
-  const { width } = useWindowDimensions();
-
-  if (Platform.OS !== 'web' || width <= PHONE_WIDTH + 40) {
-    return <>{children}</>;
-  }
-
-  return (
-    <View style={styles.webBackdrop}>
-      <LinearGradient
-        colors={['#6D28D9', '#4C1D95', '#2E1065']}
-        end={{ x: 0.7, y: 1 }}
-        start={{ x: 0.3, y: 0 }}
-        style={StyleSheet.absoluteFill}
-      />
-      <View style={styles.webPhone}>{children}</View>
-    </View>
   );
 }
 
@@ -93,20 +63,5 @@ function RootLayoutShell() {
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-  },
-  webBackdrop: {
-    alignItems: 'center',
-    flex: 1,
-    paddingVertical: 24,
-  },
-  webPhone: {
-    borderColor: 'rgba(255,255,255,0.18)',
-    borderRadius: 28,
-    borderWidth: 1,
-    boxShadow: '0 20px 60px rgba(0,0,0,0.45)',
-    flex: 1,
-    maxWidth: PHONE_WIDTH,
-    overflow: 'hidden',
-    width: '100%',
   },
 });
