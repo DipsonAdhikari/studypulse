@@ -2,6 +2,7 @@ import { ReactNode, useState } from 'react';
 import { RefreshControl, ScrollView, StyleProp, StyleSheet, Text, View, ViewStyle } from 'react-native';
 import { Edge, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
+
 import { DOCK_CLEARANCE, spacing } from '@/constants/app-theme';
 import { usePreferences } from '@/contexts/preferences-context';
 
@@ -58,12 +59,15 @@ export function Screen({
 }
 
 export function ScreenHeader({
+  compact,
   eyebrow,
   left,
   right,
   subtitle,
   title,
 }: {
+  /** Smaller title, for long ones like the Today greeting. */
+  compact?: boolean;
   eyebrow?: string;
   left?: ReactNode;
   right?: ReactNode;
@@ -77,7 +81,7 @@ export function ScreenHeader({
       {left}
       <View style={styles.headerCopy}>
         {eyebrow ? <Text style={[styles.eyebrow, { color: colors.primary }]}>{eyebrow}</Text> : null}
-        <Text style={[styles.title, { color: colors.text }]}>{title}</Text>
+        <Text style={[styles.title, compact && styles.titleCompact, { color: colors.text }]}>{title}</Text>
         {subtitle ? <Text style={[styles.subtitle, { color: colors.muted }]}>{subtitle}</Text> : null}
       </View>
       {right ? <View style={styles.headerRight}>{right}</View> : null}
@@ -120,6 +124,10 @@ const styles = StyleSheet.create({
     fontSize: 28,
     fontWeight: '800',
     letterSpacing: -0.4,
+  },
+  titleCompact: {
+    fontSize: 22,
+    letterSpacing: -0.2,
   },
   subtitle: {
     fontSize: 14,

@@ -43,3 +43,6 @@ app-example
 /android
 .env
 .env.local
+
+# Native module build output
+modules/*/android/build/

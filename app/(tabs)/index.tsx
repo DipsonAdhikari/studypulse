@@ -30,6 +30,7 @@ export default function TodayScreen() {
   return (
     <Screen onRefresh={() => refreshWater()}>
       <ScreenHeader
+        compact
         eyebrow={formatLongDate(now)}
         right={
           <IconButton

@@ -11,6 +11,8 @@ import { ProfileProvider } from '@/contexts/profile-context';
 import { CareProvider } from '@/contexts/care-context';
 import { WaterProvider } from '@/contexts/water-context';
 import { configureNotifications } from '@/lib/reminders';
+import { StyleSheet } from 'react-native';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
 configureNotifications();
 
@@ -20,9 +22,11 @@ export const unstable_settings = {
 
 export default function RootLayout() {
   return (
-    <PreferencesProvider>
-      <RootLayoutShell />
-    </PreferencesProvider>
+    <GestureHandlerRootView style={styles.root}>
+      <PreferencesProvider>
+        <RootLayoutShell />
+      </PreferencesProvider>
+    </GestureHandlerRootView>
   );
 }
 
@@ -55,3 +59,9 @@ function RootLayoutShell() {
     </ThemeProvider>
   );
 }
+
+const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+  },
+});
